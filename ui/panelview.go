@@ -151,7 +151,10 @@ func (pv *PanelView) OnCreate() {
 func (pv *PanelView) setState(state consts.ConfigState) {
 	pv.stateImage.SetImage(iconForConfigState(state, 14))
 	pv.stateText.SetText(configStateDescription[state])
-	pv.toggleBtn.SetEnabled(state != consts.ConfigStateStarting && state != consts.ConfigStateStopping && state != consts.ConfigStateUnknown)
+	// Lolia 受管配置只能在隧道页启停，配置页按钮保持禁用喵~
+	isLoliaManaged := isLoliaManagedConf(getCurrentConf())
+	// 喵~防御：状态切换中或未知状态也要禁用按钮喵~
+	pv.toggleBtn.SetEnabled(!isLoliaManaged && state != consts.ConfigStateStarting && state != consts.ConfigStateStopping && state != consts.ConfigStateUnknown)
 	if state == consts.ConfigStateStarted || state == consts.ConfigStateStopping {
 		pv.toggleBtn.SetText(i18n.Sprintf("Stop"))
 	} else {
@@ -162,6 +165,12 @@ func (pv *PanelView) setState(state consts.ConfigState) {
 func (pv *PanelView) ToggleService() {
 	conf := getCurrentConf()
 	if conf == nil {
+		return
+	}
+	// 喵~防御：Lolia 受管配置禁止从配置页直接启停喵~
+	if isLoliaManagedConf(conf) {
+		// 提示主人到隧道页操作喵~
+		showLoliaManagedNotice(pv.Form())
 		return
 	}
 	var err error
