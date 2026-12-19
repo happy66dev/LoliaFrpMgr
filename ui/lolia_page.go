@@ -10,6 +10,8 @@ import (
 	"fmt"
 	// os 用于区分会话文件不存在等正常情况喵~
 	"os"
+	// sort 用于把节点地区标签按字母顺序排列喵~
+	"sort"
 	// strings 用于清理输入、拼接状态和判断空值喵~
 	"strings"
 	// sync 用于保护页面关闭状态，避免异步回调访问已销毁控件喵~
@@ -24,7 +26,7 @@ import (
 
 	// consts 提供配置服务状态常量喵~
 	"github.com/koho/frpmgr/pkg/consts"
-	// config 用于声明待导入的 frpmgr 配置类型喵~
+	// config 用于声明待同步的 frpmgr 配置类型喵~
 	"github.com/koho/frpmgr/pkg/config"
 	// lolia 是 Lolia API 客户端喵~
 	"github.com/koho/frpmgr/pkg/lolia"
@@ -38,11 +40,17 @@ import (
 	"github.com/koho/frpmgr/services"
 )
 
+// loliaTunnelFilterValues 是隧道类型标签的内部值，首项表示全部类型喵~
+var loliaTunnelFilterValues = []string{"", "tcp", "udp", "http", "https"}
+
+// loliaTunnelFilterTitles 是隧道类型标签显示文本，与内部值顺序一致喵~
+var loliaTunnelFilterTitles = []any{"全部类型", "TCP", "UDP", "HTTP", "HTTPS"}
+
 // LoliaPage 是主窗口内的原生 Lolia 账号、节点与隧道管理页喵~
 type LoliaPage struct {
 	// TabPage 让页面直接嵌入现有主窗口 TabWidget 喵~
 	*walk.TabPage
-	// confPage 用于把导入的节点配置加入普通 frpmgr 配置列表并启动喵~
+	// confPage 用于把同步的节点配置加入普通 frpmgr 配置列表并启动喵~
 	confPage *ConfPage
 	// client 是所有 Lolia API 请求共用的客户端喵~
 	client *lolia.Client
@@ -65,6 +73,34 @@ type LoliaPage struct {
 	userInfoLabel *walk.Label
 	// statusLabel 显示加载、错误和操作结果提示喵~
 	statusLabel *walk.Label
+	// navList 是左侧原生导航列表，用于切换用户信息、节点信息和隧道喵~
+	navList *walk.ListBox
+	// contentHost 承载当前左侧导航选中的右侧内容面板喵~
+	contentHost *walk.Composite
+	// userInfoPanel 是用户信息与账号操作的右侧内容面板喵~
+	userInfoPanel *walk.Composite
+	// nodePanel 是节点信息的右侧内容面板喵~
+	nodePanel *walk.Composite
+	// tunnelPanel 是隧道信息的右侧内容面板喵~
+	tunnelPanel *walk.Composite
+	// nodeFilterEdit 是节点表搜索框喵~
+	nodeFilterEdit *walk.LineEdit
+	// nodeOnlineOnlyCheck 控制节点表是否只显示在线节点喵~
+	nodeOnlineOnlyCheck *walk.CheckBox
+	// nodeNeedKYCCheck 控制节点表是否只显示需要实名认证的节点喵~
+	nodeNeedKYCCheck *walk.CheckBox
+	// nodeHighTrafficCheck 控制节点表是否只显示大流量节点喵~
+	nodeHighTrafficCheck *walk.CheckBox
+	// nodeRegionCombo 选择节点地区标签，首项表示全部区域喵~
+	nodeRegionCombo *walk.ComboBox
+	// nodeRegionCodes 与地区下拉框索引一一对应，空字符串表示全部区域喵~
+	nodeRegionCodes []string
+	// tunnelFilterEdit 是隧道表搜索框喵~
+	tunnelFilterEdit *walk.LineEdit
+	// tunnelOnlineOnlyCheck 控制隧道表是否只显示在线隧道喵~
+	tunnelOnlineOnlyCheck *walk.CheckBox
+	// tunnelTypeCombo 选择隧道协议类型标签，首项表示全部类型喵~
+	tunnelTypeCombo *walk.ComboBox
 
 	// nodeTable 是原生节点列表控件喵~
 	nodeTable *walk.TableView
@@ -82,10 +118,14 @@ type LoliaPage struct {
 	tunnelRefreshAction *walk.Action
 	// tunnelCreateAction 是隧道页新建按钮喵~
 	tunnelCreateAction *walk.Action
+	// tunnelEditAction 是隧道页编辑所选按钮喵~
+	tunnelEditAction *walk.Action
 	// tunnelDeleteAction 是隧道页删除按钮喵~
 	tunnelDeleteAction *walk.Action
-	// tunnelImportAction 是把所选隧道导入并运行按钮喵~
-	tunnelImportAction *walk.Action
+	// tunnelStartAction 是启动所选隧道按钮喵~
+	tunnelStartAction *walk.Action
+	// tunnelStopAction 是停止所选隧道所在节点服务的按钮喵~
+	tunnelStopAction *walk.Action
 
 	// nodes 保存最近一次成功获取的节点快照喵~
 	nodes []lolia.Node
@@ -116,7 +156,7 @@ type LoliaPage struct {
 func NewLoliaPage(confPage *ConfPage) *LoliaPage {
 	// 初始化页面字段与 API 客户端喵~
 	return &LoliaPage{
-		// 保存配置页引用，供导入后启动与热重载使用喵~
+		// 保存配置页引用，供同步后启动与热重载使用喵~
 		confPage: confPage,
 		// 使用官方默认 API 地址和 30 秒超时喵~
 		client: lolia.NewClient(lolia.DefaultBaseURL),
@@ -129,28 +169,253 @@ func NewLoliaPage(confPage *ConfPage) *LoliaPage {
 
 // Page 返回符合 frpmgr 现有页面风格的顶层 Lolia 标签页喵~
 func (lp *LoliaPage) Page() TabPage {
-	// 使用与首选项页一致的 VBox、原生 GroupBox、TabWidget 和表格控件喵~
+	// 使用左侧原生列表作为标签导航，右侧只显示当前选中内容面板喵~
 	return TabPage{
 		// 把创建后的 TabPage 指针保存到页面对象喵~
 		AssignTo: &lp.TabPage,
 		// 顶层标签名保持简短，与 Configuration、Logs 等页面并列喵~
 		Title: "Lolia",
-		// 使用与其他页面相同的紧凑原生布局喵~
-		Layout: VBox{Margins: Margins{Left: 6, Top: 6, Right: 6, Bottom: 6}, Spacing: 6},
-		// 账号区在顶部，节点与隧道作为原生子标签页在下方喵~
+		// 左侧导航贴左显示，显式靠左对齐避免右侧内容切换时列表水平偏移喵~
+		Layout: HBox{Margins: Margins{Left: 0, Top: 6, Right: 6, Bottom: 6}, Spacing: 6, Alignment: AlignHNearVNear},
+		// 左侧放导航列表，右侧放对应内容面板喵~
 		Children: []Widget{
-			// 账号区使用 GroupBox 与现有设置页保持一致视觉层级喵~
-			lp.accountGroup(),
-			// 下方使用原生 TabWidget 分离节点信息和隧道操作喵~
-			TabWidget{
-				// 节点页展示全部可见节点，并提供按节点创建入口喵~
-				Pages: []TabPage{
-					// 节点列表页喵~
-					lp.nodePage(),
-					// 隧道列表页喵~
-					lp.tunnelPage(),
+			// 左侧原生 ListBox 充当标签页导航，三个条目对应三个内容面板喵~
+			ListBox{
+				// 保存导航列表引用，供默认选中和事件处理使用喵~
+				AssignTo: &lp.navList,
+				// 显示文本与内部值分开，显示中文标签而值保持稳定英文键喵~
+				Model: NewListModel(
+					[]string{"userInfo", "nodes", "tunnels"},
+					"用户信息",
+					"节点信息",
+					"隧道",
+				),
+				// 原生列表用 Title 显示中文标签喵~
+				DisplayMember: "Title",
+				// 固定导航栏最小宽度，切换右侧面板时不再伸缩喵~
+				MinSize: Size{Width: 140},
+				// 固定导航栏最大宽度，让左侧标签栏始终贴左且位置稳定喵~
+				MaxSize: Size{Width: 140},
+				// 用户切换左侧条目时显示对应内容面板喵~
+				OnCurrentIndexChanged: lp.onNavigationChanged,
+			},
+			// 右侧内容容器按当前导航项显示一个面板喵~
+			Composite{
+				// 保存内容容器引用，切换面板后请求重新布局喵~
+				AssignTo: &lp.contentHost,
+				// 内容面板使用无外边距的纵向布局喵~
+				Layout: VBox{MarginsZero: true, Spacing: 0},
+				// 声明三个右侧内容面板喵~
+				Children: []Widget{
+					// 用户信息与账号操作面板喵~
+					lp.userInfoPanelView(),
+					// 节点信息与筛选排序面板喵~
+					lp.nodePanelView(),
+					// 隧道管理与筛选排序面板喵~
+					lp.tunnelPanelView(),
 				},
 			},
+		},
+	}
+}
+
+// onNavigationChanged 在左侧导航切换时显示对应内容面板喵~
+func (lp *LoliaPage) onNavigationChanged() {
+	// 喵~防御：导航控件尚未创建时不读取索引喵~
+	if lp.navList == nil {
+		// 直接返回喵~
+		return
+	}
+	// 按当前导航索引显示用户信息、节点信息或隧道面板喵~
+	lp.showPanel(lp.navList.CurrentIndex())
+}
+
+// showPanel 按索引显示右侧内容面板并重新布局喵~
+func (lp *LoliaPage) showPanel(index int) {
+	// 喵~防御：三个内容面板尚未创建时不操作控件喵~
+	if lp.userInfoPanel == nil || lp.nodePanel == nil || lp.tunnelPanel == nil {
+		// 直接返回喵~
+		return
+	}
+	// 喵~防御：导航没有有效选中项时保持当前内容，避免右侧出现空白喵~
+	if index < 0 || index > 2 {
+		// 直接返回喵~
+		return
+	}
+	// 第一项显示用户信息面板喵~
+	lp.userInfoPanel.SetVisible(index == 0)
+	// 第二项显示节点信息面板喵~
+	lp.nodePanel.SetVisible(index == 1)
+	// 第三项显示隧道面板喵~
+	lp.tunnelPanel.SetVisible(index == 2)
+	// 喵~防御：内容容器尚未创建时无需请求布局喵~
+	if lp.contentHost != nil {
+		// 通知容器重新计算可见面板的布局喵~
+		lp.contentHost.RequestLayout()
+	}
+}
+
+// onNodeFilterChanged 在节点搜索或在线、实名、大流量、地区标签变化时刷新节点表喵~
+func (lp *LoliaPage) onNodeFilterChanged() {
+	// 喵~防御：筛选控件或模型尚未创建时不处理事件喵~
+	if lp.nodeModel == nil || lp.nodeFilterEdit == nil || lp.nodeOnlineOnlyCheck == nil || lp.nodeNeedKYCCheck == nil || lp.nodeHighTrafficCheck == nil || lp.nodeRegionCombo == nil {
+		// 直接返回喵~
+		return
+	}
+	// 组装搜索框和全部标签条件后交给节点模型喵~
+	lp.nodeModel.SetFilter(loliaNodeFilter{
+		// 搜索关键字匹配节点 ID、名称、协议、状态和备注等文本喵~
+		Query: lp.nodeFilterEdit.Text(),
+		// 在线标签只在复选框明确勾选时生效喵~
+		OnlineOnly: lp.nodeOnlineOnlyCheck.CheckState() == walk.CheckChecked,
+		// 需实名标签只在复选框明确勾选时生效喵~
+		NeedKYC: lp.nodeNeedKYCCheck.CheckState() == walk.CheckChecked,
+		// 大流量标签只在复选框明确勾选时生效喵~
+		HighTraffic: lp.nodeHighTrafficCheck.CheckState() == walk.CheckChecked,
+		// 地区标签读取下拉框当前选中值，空字符串表示全部区域喵~
+		RegionCode: lp.selectedNodeRegion(),
+	})
+	// 筛选后选中行可能变化，重新计算按钮状态喵~
+	lp.updateActionStates()
+}
+
+// onTunnelFilterChanged 在隧道搜索或在线、类型标签变化时刷新隧道表喵~
+func (lp *LoliaPage) onTunnelFilterChanged() {
+	// 喵~防御：筛选控件或模型尚未创建时不处理事件喵~
+	if lp.tunnelModel == nil || lp.tunnelFilterEdit == nil || lp.tunnelOnlineOnlyCheck == nil || lp.tunnelTypeCombo == nil {
+		// 直接返回喵~
+		return
+	}
+	// 组装搜索框、在线标签和协议类型标签后交给隧道模型喵~
+	lp.tunnelModel.SetFilter(loliaTunnelFilter{
+		// 搜索关键字匹配备注、名称、类型、状态、节点和本地目标等文本喵~
+		Query: lp.tunnelFilterEdit.Text(),
+		// 在线标签只在复选框明确勾选时生效喵~
+		OnlineOnly: lp.tunnelOnlineOnlyCheck.CheckState() == walk.CheckChecked,
+		// 协议类型标签读取下拉框当前选中值，空字符串表示全部类型喵~
+		TunnelType: lp.selectedTunnelTypeFilter(),
+	})
+	// 筛选后选中行可能变化，重新计算按钮状态喵~
+	lp.updateActionStates()
+}
+
+// selectedNodeRegion 返回地区标签下拉框当前选中的地区代码喵~
+func (lp *LoliaPage) selectedNodeRegion() string {
+	// 喵~防御：地区下拉框尚未创建时不读取当前索引喵~
+	if lp.nodeRegionCombo == nil {
+		// 返回空字符串表示全部区域喵~
+		return ""
+	}
+	// 读取地区下拉框当前索引喵~
+	selectedIndex := lp.nodeRegionCombo.CurrentIndex()
+	// 喵~防御：索引越界或尚未选择时回退到全部区域喵~
+	if selectedIndex < 0 || selectedIndex >= len(lp.nodeRegionCodes) {
+		// 返回空字符串表示全部区域喵~
+		return ""
+	}
+	// 返回与索引对应的地区代码喵~
+	return lp.nodeRegionCodes[selectedIndex]
+}
+
+// selectedTunnelTypeFilter 返回隧道类型标签下拉框当前选中的协议值喵~
+func (lp *LoliaPage) selectedTunnelTypeFilter() string {
+	// 喵~防御：类型下拉框尚未创建时不读取当前索引喵~
+	if lp.tunnelTypeCombo == nil {
+		// 返回空字符串表示全部类型喵~
+		return ""
+	}
+	// 读取类型下拉框当前索引喵~
+	selectedIndex := lp.tunnelTypeCombo.CurrentIndex()
+	// 喵~防御：索引越界或尚未选择时回退到全部类型喵~
+	if selectedIndex < 0 || selectedIndex >= len(loliaTunnelFilterValues) {
+		// 返回空字符串表示全部类型喵~
+		return ""
+	}
+	// 返回与索引对应的内部协议值喵~
+	return loliaTunnelFilterValues[selectedIndex]
+}
+
+// refreshNodeRegionChoices 根据最新节点快照重建地区标签选项并尽量保持原选择喵~
+func (lp *LoliaPage) refreshNodeRegionChoices() {
+	// 喵~防御：地区下拉框尚未创建时不访问控件喵~
+	if lp.nodeRegionCombo == nil {
+		// 直接返回喵~
+		return
+	}
+	// 记录刷新前选中的地区，尽量保持用户当前标签喵~
+	previousRegion := lp.selectedNodeRegion()
+	// 用集合收集当前节点出现的非空地区代码喵~
+	regionSet := make(map[string]struct{})
+	// 逐个节点读取地区代码喵~
+	for _, node := range lp.nodes {
+		// 统一地区代码大小写并清理两侧空白喵~
+		regionCode := strings.ToUpper(strings.TrimSpace(node.RegionCode))
+		// 喵~防御：空地区不加入下拉框，避免出现无意义选项喵~
+		if regionCode == "" {
+			// 跳过空地区喵~
+			continue
+		}
+		// 记录当前地区代码喵~
+		regionSet[regionCode] = struct{}{}
+	}
+	// 把地区代码按字母顺序排列，方便用户查找 CN、HK、JP 等标签喵~
+	regionCodes := make([]string, 0, len(regionSet))
+	// 逐个取出地区代码喵~
+	for regionCode := range regionSet {
+		// 追加地区代码喵~
+		regionCodes = append(regionCodes, regionCode)
+	}
+	// 按字母顺序排序地区代码喵~
+	sort.Strings(regionCodes)
+	// 在首项放空字符串表示全部区域，其余项是实际地区代码喵~
+	values := make([]string, 0, len(regionCodes)+1)
+	// 添加全部区域值喵~
+	values = append(values, "")
+	// 追加所有地区代码喵~
+	values = append(values, regionCodes...)
+	// 生成与值顺序一致的显示标题喵~
+	titles := make([]any, 0, len(values))
+	// 首项显示全部区域喵~
+	titles = append(titles, "全部区域")
+	// 其余项直接显示地区代码喵~
+	for _, regionCode := range regionCodes {
+		// 追加地区显示标题喵~
+		titles = append(titles, regionCode)
+	}
+	// 保存新的索引映射，供 selectedNodeRegion 使用喵~
+	lp.nodeRegionCodes = values
+	// 更新地区下拉框选项喵~
+	lp.nodeRegionCombo.SetModel(NewListModel(values, titles...))
+	// 默认选中全部区域喵~
+	selectedIndex := 0
+	// 尽量恢复刷新前选中的地区标签喵~
+	for index, regionCode := range values {
+		// 找到原地区时保存对应索引喵~
+		if regionCode == previousRegion {
+			// 恢复原选择喵~
+			selectedIndex = index
+			// 停止搜索喵~
+			break
+		}
+	}
+	// 设置地区下拉框当前项喵~
+	lp.nodeRegionCombo.SetCurrentIndex(selectedIndex)
+}
+
+// userInfoPanelView 创建用户信息与账号操作的右侧内容面板喵~
+func (lp *LoliaPage) userInfoPanelView() Composite {
+	// 右侧用户信息面板与账号输入区使用同样的原生控件风格喵~
+	return Composite{
+		// 保存面板引用，供左侧导航切换显示状态喵~
+		AssignTo: &lp.userInfoPanel,
+		// 面板纵向排列账号区和弹性空白喵~
+		Layout: VBox{MarginsZero: true, Spacing: 6},
+		// 声明用户信息面板子控件喵~
+		Children: []Widget{
+			// 账号输入、令牌操作和用户摘要使用原有 GroupBox 布局喵~
+			lp.accountGroup(),
+			// 弹性空白让账号区保持在上方喵~
+			VSpacer{},
 		},
 	}
 }
@@ -224,16 +489,129 @@ func (lp *LoliaPage) accountGroup() GroupBox {
 	}
 }
 
-// nodePage 创建原生节点表格与工具栏喵~
-func (lp *LoliaPage) nodePage() TabPage {
-	// 节点页保持和其他 frpmgr 页一样的 VBox 布局喵~
-	return TabPage{
-		// 子标签标题使用中性中文喵~
-		Title: "节点",
-		// 表格占据主要高度，底部放工具栏喵~
-		Layout: VBox{Margins: Margins{Left: 0, Top: 4, Right: 0, Bottom: 0}, Spacing: 4},
-		// 声明节点页控件喵~
+// nodePanelView 创建节点表格、筛选排序与工具栏的右侧内容面板喵~
+func (lp *LoliaPage) nodePanelView() Composite {
+	// 右侧节点面板默认隐藏，由左侧导航选择时显示喵~
+	return Composite{
+		// 保存节点面板引用，供导航切换显示状态喵~
+		AssignTo: &lp.nodePanel,
+		// 启动时先隐藏，避免三个内容面板同时出现喵~
+		Visible: false,
+		// 面板内部使用纵向布局喵~
+		Layout: VBox{MarginsZero: true, Spacing: 4},
+		// 声明节点面板控件喵~
 		Children: []Widget{
+			// 顶部工具栏固定在筛选区上方，避免默认窗口高度下被裁切喵~
+			Composite{
+				// 水平布局承载工具栏，沿用普通配置页的原生工具栏包装方式喵~
+				Layout: HBox{MarginsZero: true, SpacingZero: true},
+				// 工具栏靠左上对齐，与普通配置页一致喵~
+				Alignment: AlignHNearVNear,
+				// 双缓冲减少工具栏重绘闪烁喵~
+				DoubleBuffering: true,
+				// 声明工具栏控件喵~
+				Children: []Widget{
+					// 节点页工具栏使用原生 ToolBar 控件喵~
+					ToolBar{
+						// 图标在文字前，保持 frpmgr 现有工具栏风格喵~
+						ButtonStyle: ToolBarButtonImageBeforeText,
+						// 水平工具栏喵~
+						Orientation: Horizontal,
+						// 声明节点页操作喵~
+						Items: []MenuItem{
+							// 刷新全部账号数据，保持节点与隧道一致喵~
+							Action{AssignTo: &lp.nodeRefreshAction, Text: "刷新节点", Image: loadIcon(res.IconUpdate, 16), OnTriggered: lp.refreshAll},
+							// 用选中节点打开创建隧道对话框喵~
+							Action{AssignTo: &lp.nodeCreateAction, Text: "用此节点创建隧道", Image: loadIcon(res.IconCreate, 16), OnTriggered: lp.createTunnelFromSelectedNode},
+						},
+					},
+				},
+			},
+			// 顶部筛选区分成搜索行和标签行，避免窄窗口横向溢出喵~
+			Composite{
+				// 纵向排列搜索行和标签行喵~
+				Layout: VBox{MarginsZero: true, Spacing: 4},
+				// 声明两行筛选控件喵~
+				Children: []Widget{
+					// 搜索行放关键字输入框和排序提示喵~
+					Composite{
+						// 水平排列搜索框和排序提示喵~
+						Layout: HBox{MarginsZero: true, Spacing: 6},
+						// 声明搜索行控件喵~
+						Children: []Widget{
+							// 搜索标签喵~
+							Label{Text: "搜索:"},
+							// 搜索名称、ID、地区、协议、状态和备注喵~
+							LineEdit{
+								// 保存搜索框引用，供事件处理读取当前文字喵~
+								AssignTo: &lp.nodeFilterEdit,
+								// 文字变化时立即刷新节点表喵~
+								OnTextChanged: lp.onNodeFilterChanged,
+								// 给搜索框合适的宽度喵~
+								MinSize: Size{Width: 280},
+							},
+							// 弹性空白把排序提示推到右侧喵~
+							HSpacer{},
+							// 提醒用户可以通过列头切换排序喵~
+							Label{Text: "点击列头可排序"},
+						},
+					},
+					// 标签行放在线、实名、大流量和地区条件喵~
+					Composite{
+						// 水平排列标签筛选控件喵~
+						Layout: HBox{MarginsZero: true, Spacing: 6},
+						// 声明标签筛选控件喵~
+						Children: []Widget{
+							// 标签筛选标题说明后面的控件属于标签条件喵~
+							Label{Text: "标签筛选:"},
+							// 复选框只显示在线节点喵~
+							CheckBox{
+								// 保存复选框引用，供事件处理读取勾选状态喵~
+								AssignTo: &lp.nodeOnlineOnlyCheck,
+								// 在线标签让用户筛选当前可用的节点喵~
+								Text: "在线",
+								// 勾选变化时立即刷新节点表喵~
+								OnCheckedChanged: lp.onNodeFilterChanged,
+							},
+							// 需实名标签只显示需要实名认证的节点喵~
+							CheckBox{
+								// 保存复选框引用，供事件处理读取勾选状态喵~
+								AssignTo: &lp.nodeNeedKYCCheck,
+								// 中文标签明确对应节点的 need_kyc 字段喵~
+								Text: "需实名",
+								// 勾选变化时立即刷新节点表喵~
+								OnCheckedChanged: lp.onNodeFilterChanged,
+							},
+							// 大流量标签只显示大流量节点喵~
+							CheckBox{
+								// 保存复选框引用，供事件处理读取勾选状态喵~
+								AssignTo: &lp.nodeHighTrafficCheck,
+								// 中文标签明确对应节点的 high_traffic 字段喵~
+								Text: "大流量",
+								// 勾选变化时立即刷新节点表喵~
+								OnCheckedChanged: lp.onNodeFilterChanged,
+							},
+							// 地区标签标题喵~
+							Label{Text: "区域:"},
+							// 地区标签下拉框显示全部区域和当前节点出现的地区代码喵~
+							ComboBox{
+								// 保存地区下拉框引用，供读取当前地区和刷新选项使用喵~
+								AssignTo: &lp.nodeRegionCombo,
+								// 初始只有全部区域，刷新节点后动态加入 CN、HK 等地区喵~
+								Model:         NewListModel([]string{""}, "全部区域"),
+								DisplayMember: "Title",
+								BindingMember: "Value",
+								// 给地区代码留出足够宽度喵~
+								MinSize: Size{Width: 110},
+								// 切换地区时立即刷新节点表喵~
+								OnCurrentIndexChanged: lp.onNodeFilterChanged,
+							},
+							// 弹性空白把标签行剩余空间留在右侧喵~
+							HSpacer{},
+						},
+					},
+				},
+			},
 			// 说明节点选择规则，避免误选离线节点喵~
 			Label{Text: "节点信息来自当前账号。创建隧道时只能选择在线且支持目标协议的节点。"},
 			// 原生表格展示节点详情喵~
@@ -242,10 +620,12 @@ func (lp *LoliaPage) nodePage() TabPage {
 				AssignTo: &lp.nodeTable,
 				// 固定名称便于原生辅助功能和调试定位喵~
 				Name: "loliaNodeTable",
-				// 绑定只读节点模型喵~
+				// 绑定支持筛选与排序的只读节点模型喵~
 				Model: lp.nodeModel,
 				// 节点表只允许单选，创建时选择一个节点喵~
 				MultiSelection: false,
+				// 禁用列拖拽重排，只保留点击列头排序喵~
+				ColumnsOrderable: false,
 				// 最后一列拉伸填满可用宽度喵~
 				LastColumnStretched: true,
 				// 列顺序与 loliaNodeModel.Value 的列号一致喵~
@@ -276,46 +656,139 @@ func (lp *LoliaPage) nodePage() TabPage {
 					{Title: "frps 版本", Width: 100},
 				},
 			},
-			// 底部工具栏使用与配置页相同的 ToolBar 控件喵~
-			ToolBar{
-				// 图标在文字前，保持 frpmgr 现有工具栏风格喵~
-				ButtonStyle: ToolBarButtonImageBeforeText,
-				// 水平工具栏喵~
-				Orientation: Horizontal,
-				// 声明节点页操作喵~
-				Items: []MenuItem{
-					// 刷新全部账号数据，保持节点与隧道一致喵~
-					Action{AssignTo: &lp.nodeRefreshAction, Text: "刷新节点", Image: loadIcon(res.IconUpdate, 16), OnTriggered: lp.refreshAll},
-					// 用选中节点打开创建隧道对话框喵~
-					Action{AssignTo: &lp.nodeCreateAction, Text: "用此节点创建隧道", Image: loadIcon(res.IconCreate, 16), OnTriggered: lp.createTunnelFromSelectedNode},
-				},
-			},
 		},
 	}
 }
 
-// tunnelPage 创建支持多选的原生隧道表格与操作工具栏喵~
-func (lp *LoliaPage) tunnelPage() TabPage {
-	// 隧道页与节点页共用同样的布局风格喵~
-	return TabPage{
-		// 子标签标题喵~
-		Title: "隧道",
-		// 表格占主要空间，工具栏位于底部喵~
-		Layout: VBox{Margins: Margins{Left: 0, Top: 4, Right: 0, Bottom: 0}, Spacing: 4},
-		// 声明隧道页控件喵~
+// tunnelPanelView 创建隧道表格、筛选排序与操作工具栏的右侧内容面板喵~
+func (lp *LoliaPage) tunnelPanelView() Composite {
+	// 右侧隧道面板默认隐藏，由左侧导航选择时显示喵~
+	return Composite{
+		// 保存隧道面板引用，供导航切换显示状态喵~
+		AssignTo: &lp.tunnelPanel,
+		// 启动时先隐藏，避免三个内容面板同时出现喵~
+		Visible: false,
+		// 面板内部使用纵向布局喵~
+		Layout: VBox{MarginsZero: true, Spacing: 4},
+		// 声明隧道面板控件喵~
 		Children: []Widget{
-			// 说明多选导入会按节点自动分组喵~
-			Label{Text: "选择同一节点的一条或多条隧道，可合并到同一个原版 frpc 服务运行；不同节点会分别生成配置。"},
+			// 顶部工具栏固定在筛选区上方，避免默认窗口高度下被裁切喵~
+			Composite{
+				// 水平布局承载工具栏，沿用普通配置页的原生工具栏包装方式喵~
+				Layout: HBox{MarginsZero: true, SpacingZero: true},
+				// 工具栏靠左上对齐，与普通配置页一致喵~
+				Alignment: AlignHNearVNear,
+				// 双缓冲减少工具栏重绘闪烁喵~
+				DoubleBuffering: true,
+				// 声明工具栏控件喵~
+				Children: []Widget{
+					// 隧道页工具栏使用原生 ToolBar 控件喵~
+					ToolBar{
+						// 图标在文字前，与普通配置页一致喵~
+						ButtonStyle: ToolBarButtonImageBeforeText,
+						// 水平工具栏喵~
+						Orientation: Horizontal,
+						// 声明隧道页操作喵~
+						Items: []MenuItem{
+							// 刷新账号、节点和隧道喵~
+							Action{AssignTo: &lp.tunnelRefreshAction, Text: "刷新隧道", Image: loadIcon(res.IconUpdate, 16), OnTriggered: lp.refreshAll},
+							// 新建一条 Lolia 隧道喵~
+							Action{AssignTo: &lp.tunnelCreateAction, Text: "新建隧道...", Image: loadIcon(res.IconCreate, 16), OnTriggered: func() { lp.openCreateTunnelDialog(0) }},
+							// 编辑选中隧道的本地 IP、本地端口、自定义域名和备注喵~
+							Action{AssignTo: &lp.tunnelEditAction, Text: "编辑所选...", Image: loadIcon(res.IconEdit, 16), OnTriggered: lp.editSelectedTunnel},
+							// 删除所有选中隧道喵~
+							Action{AssignTo: &lp.tunnelDeleteAction, Text: "删除所选", Image: loadIcon(res.IconDelete, 16), OnTriggered: lp.deleteSelectedTunnels},
+							// 把选中隧道按节点合并配置并启动原版 frpc 服务喵~
+							Action{AssignTo: &lp.tunnelStartAction, Text: "启动所选", Image: loadIcon(res.IconProxyRunning, 16), OnTriggered: lp.startSelectedTunnels},
+							// 停止所选隧道所在节点的原版 frpc 服务喵~
+							Action{AssignTo: &lp.tunnelStopAction, Text: "停止所选", Image: loadIcon(res.IconStateStopped, 16), OnTriggered: lp.stopSelectedTunnels},
+						},
+					},
+				},
+			},
+			// 顶部筛选区分成搜索行和标签行，避免窄窗口横向溢出喵~
+			Composite{
+				// 纵向排列搜索行和标签行喵~
+				Layout: VBox{MarginsZero: true, Spacing: 4},
+				// 声明两行筛选控件喵~
+				Children: []Widget{
+					// 搜索行放关键字输入框和排序提示喵~
+					Composite{
+						// 水平排列搜索框和排序提示喵~
+						Layout: HBox{MarginsZero: true, Spacing: 6},
+						// 声明搜索行控件喵~
+						Children: []Widget{
+							// 搜索标签喵~
+							Label{Text: "搜索:"},
+							// 搜索备注、隧道名、类型、状态、节点和本地目标喵~
+							LineEdit{
+								// 保存搜索框引用，供事件处理读取当前文字喵~
+								AssignTo: &lp.tunnelFilterEdit,
+								// 文字变化时立即刷新隧道表喵~
+								OnTextChanged: lp.onTunnelFilterChanged,
+								// 给搜索框合适的宽度喵~
+								MinSize: Size{Width: 280},
+							},
+							// 弹性空白把排序提示推到右侧喵~
+							HSpacer{},
+							// 提醒用户可以通过列头切换排序喵~
+							Label{Text: "点击列头可排序"},
+						},
+					},
+					// 标签行放在线标签和协议类型标签喵~
+					Composite{
+						// 水平排列标签筛选控件喵~
+						Layout: HBox{MarginsZero: true, Spacing: 6},
+						// 声明标签筛选控件喵~
+						Children: []Widget{
+							// 标签筛选标题说明后面的控件属于标签条件喵~
+							Label{Text: "标签筛选:"},
+							// 复选框只显示在线隧道喵~
+							CheckBox{
+								// 保存复选框引用，供事件处理读取勾选状态喵~
+								AssignTo: &lp.tunnelOnlineOnlyCheck,
+								// 在线标签让用户筛选当前在线的隧道喵~
+								Text: "在线",
+								// 勾选变化时立即刷新隧道表喵~
+								OnCheckedChanged: lp.onTunnelFilterChanged,
+							},
+							// 类型标签标题喵~
+							Label{Text: "类型:"},
+							// 类型标签下拉框显示全部类型和四种隧道协议喵~
+							ComboBox{
+								// 保存类型下拉框引用，供读取当前类型筛选使用喵~
+								AssignTo: &lp.tunnelTypeCombo,
+								// 值使用 API 小写协议名，显示使用大写标题喵~
+								Model:         NewListModel(loliaTunnelFilterValues, loliaTunnelFilterTitles...),
+								DisplayMember: "Title",
+								BindingMember: "Value",
+								// 给类型名称留出足够宽度喵~
+								MinSize: Size{Width: 110},
+								// 切换类型时立即刷新隧道表喵~
+								OnCurrentIndexChanged: lp.onTunnelFilterChanged,
+							},
+							// 弹性空白把标签行剩余空间留在右侧喵~
+							HSpacer{},
+						},
+					},
+				},
+			},
+			// 说明多选启动会按节点自动分组喵~
+			Label{Text: "选择同一节点的一条或多条隧道后，点击工具栏的“启动所选”即可启动；同一节点共用一个原版 frpc 服务。"},
+			// 说明停止操作影响整个节点服务喵~
+			Label{Text: "“停止所选”会停止所选隧道所在节点的服务，该节点下其他隧道也会停止。"},
 			// 原生表格展示隧道并支持多选喵~
 			TableView{
-				// 保存表格引用，供导入、删除和选择状态使用喵~
+				// 保存表格引用，供启动、停止、删除和选择状态使用喵~
 				AssignTo: &lp.tunnelTable,
 				// 固定名称便于调试和辅助功能识别喵~
 				Name: "loliaTunnelTable",
-				// 绑定只读隧道模型喵~
+				// 绑定支持筛选与排序的只读隧道模型喵~
 				Model: lp.tunnelModel,
 				// 支持 Ctrl/Shift 多选隧道喵~
 				MultiSelection: true,
+				// 禁用列拖拽重排，只保留点击列头排序喵~
+				ColumnsOrderable: false,
 				// 最后一列拉伸填满可用宽度喵~
 				LastColumnStretched: true,
 				// 列顺序与 loliaTunnelModel.Value 一致喵~
@@ -340,24 +813,6 @@ func (lp *LoliaPage) tunnelPage() TabPage {
 					{Title: "客户端版本", Width: 110},
 				},
 			},
-			// 底部工具栏提供刷新、新建、删除与导入运行喵~
-			ToolBar{
-				// 图标在文字前，与普通配置页一致喵~
-				ButtonStyle: ToolBarButtonImageBeforeText,
-				// 水平工具栏喵~
-				Orientation: Horizontal,
-				// 声明隧道页操作喵~
-				Items: []MenuItem{
-					// 刷新账号、节点和隧道喵~
-					Action{AssignTo: &lp.tunnelRefreshAction, Text: "刷新隧道", Image: loadIcon(res.IconUpdate, 16), OnTriggered: lp.refreshAll},
-					// 新建一条 Lolia 隧道喵~
-					Action{AssignTo: &lp.tunnelCreateAction, Text: "新建隧道...", Image: loadIcon(res.IconCreate, 16), OnTriggered: func() { lp.openCreateTunnelDialog(0) }},
-					// 删除所有选中隧道喵~
-					Action{AssignTo: &lp.tunnelDeleteAction, Text: "删除所选", Image: loadIcon(res.IconDelete, 16), OnTriggered: lp.deleteSelectedTunnels},
-					// 把选中隧道按节点合并导入并启动喵~
-					Action{AssignTo: &lp.tunnelImportAction, Text: "导入并运行所选", Image: loadIcon(res.IconProxyRunning, 16), OnTriggered: lp.importSelectedTunnels},
-				},
-			},
 		},
 	}
 }
@@ -370,9 +825,19 @@ func (lp *LoliaPage) OnCreate() {
 	lp.tokenKind = lolia.TokenKindLegacyJWT
 	// 把令牌类型下拉框同步到默认项喵~
 	lp.tokenKindCombo.SetCurrentIndex(0)
+	// 隧道类型标签默认显示全部类型喵~
+	lp.tunnelTypeCombo.SetCurrentIndex(0)
+	// 节点地区标签默认显示全部区域喵~
+	lp.nodeRegionCombo.SetCurrentIndex(0)
+	// 默认选中左侧“用户信息”导航项喵~
+	lp.navList.SetCurrentIndex(0)
+	// 显式显示用户信息面板，确保首次打开时右侧内容正确喵~
+	lp.showPanel(0)
+	// 同时监听列表选中项变化，让辅助功能触发的选择也能切换面板喵~
+	lp.navList.SelectedIndexesChanged().Attach(lp.onNavigationChanged)
 	// 表格选中行变化时更新工具栏按钮可用状态喵~
 	lp.nodeTable.CurrentIndexChanged().Attach(lp.updateActionStates)
-	// 隧道多选变化时更新删除与导入按钮喵~
+	// 隧道多选变化时更新删除、启动与停止按钮喵~
 	lp.tunnelTable.SelectedIndexesChanged().Attach(lp.updateActionStates)
 	// 恢复本机加密会话喵~
 	lp.loadSession()
@@ -660,6 +1125,8 @@ func (lp *LoliaPage) refreshAll() {
 			} else {
 				// 保存最新节点快照喵~
 				lp.nodes = nodes
+				// 根据最新节点地区重建地区标签选项并保留原选择喵~
+				lp.refreshNodeRegionChoices()
 				// 更新节点表格喵~
 				lp.nodeModel.SetNodes(nodes)
 			}
@@ -914,12 +1381,20 @@ func (lp *LoliaPage) updateActionStates() {
 	lp.nodeCreateAction.SetEnabled(hasToken && !lp.busy && nodeSelected)
 	// 已登录且非忙碌时可在隧道页新建隧道喵~
 	lp.tunnelCreateAction.SetEnabled(hasToken && !lp.busy)
-	// 只有选中至少一条隧道时才能删除或导入喵~
-	hasTunnelSelection := len(lp.tunnelTable.SelectedIndexes()) > 0
+	// 读取隧道表当前选中的全部行索引喵~
+	tunnelSelectedIndexes := lp.tunnelTable.SelectedIndexes()
+	// 只有选中至少一条隧道时才能删除、启动或停止喵~
+	hasTunnelSelection := len(tunnelSelectedIndexes) > 0
+	// 只有恰好选中一条隧道时才能编辑喵~
+	hasSingleTunnelSelection := len(tunnelSelectedIndexes) == 1
 	// 更新删除按钮状态喵~
 	lp.tunnelDeleteAction.SetEnabled(hasToken && !lp.busy && hasTunnelSelection)
-	// 更新导入运行按钮状态喵~
-	lp.tunnelImportAction.SetEnabled(hasToken && !lp.busy && hasTunnelSelection)
+	// 更新编辑按钮状态喵~
+	lp.tunnelEditAction.SetEnabled(hasToken && !lp.busy && hasSingleTunnelSelection)
+	// 更新启动按钮状态喵~
+	lp.tunnelStartAction.SetEnabled(hasToken && !lp.busy && hasTunnelSelection)
+	// 更新停止按钮状态喵~
+	lp.tunnelStopAction.SetEnabled(hasToken && !lp.busy && hasTunnelSelection)
 	// 更新节点页刷新按钮状态喵~
 	lp.nodeRefreshAction.SetEnabled(hasToken && !lp.busy)
 	// 更新隧道页刷新按钮状态喵~
@@ -975,6 +1450,35 @@ func (lp *LoliaPage) createTunnelFromSelectedNode() {
 	lp.openCreateTunnelDialog(node.ID)
 }
 
+// editSelectedTunnel 打开隧道表中当前选中隧道的编辑对话框喵~
+func (lp *LoliaPage) editSelectedTunnel() {
+	// 喵~防御：已有操作进行中时不打开会修改服务端数据的对话框喵~
+	if lp.busy {
+		// 直接返回喵~
+		return
+	}
+	// 读取隧道表当前选中的行索引喵~
+	selectedIndexes := lp.tunnelTable.SelectedIndexes()
+	// 喵~防御：编辑只能针对一条隧道喵~
+	if len(selectedIndexes) != 1 {
+		// 提示用户只选择一条隧道喵~
+		showWarningMessage(lp.Form(), "编辑 Lolia 隧道", "请先在隧道列表中选择一条要编辑的隧道。")
+		// 返回等待用户选择喵~
+		return
+	}
+	// 取得选中行对应的隧道摘要喵~
+	tunnel, ok := lp.tunnelModel.TunnelAt(selectedIndexes[0])
+	// 喵~防御：索引已失效时提示刷新后重试喵~
+	if !ok {
+		// 提示用户刷新列表喵~
+		showWarningMessage(lp.Form(), "编辑 Lolia 隧道", "没有可编辑的有效隧道，请刷新列表后重试。")
+		// 返回喵~
+		return
+	}
+	// 打开编辑对话框喵~
+	lp.openEditTunnelDialog(tunnel)
+}
+
 // deleteSelectedTunnels 删除隧道表中选中的所有隧道喵~
 func (lp *LoliaPage) deleteSelectedTunnels() {
 	// 喵~防御：操作进行中或没有选中隧道时不执行删除喵~
@@ -1011,7 +1515,7 @@ func (lp *LoliaPage) deleteSelectedTunnels() {
 		return
 	}
 	// 使用与 frpmgr 一致的原生确认框，并明确说明不可恢复喵~
-	confirmMessage := fmt.Sprintf("确定要删除选中的 %d 条 Lolia 隧道吗？\n\n此操作不可恢复。已导入的本地 frpmgr 配置不会被自动删除，请在“配置”页另行处理。", len(selectedTunnels))
+	confirmMessage := fmt.Sprintf("确定要删除选中的 %d 条 Lolia 隧道吗？\n\n此操作不可恢复。已同步的本地 frpmgr 配置不会被自动删除，请在“配置”页另行处理。", len(selectedTunnels))
 	// 喵~防御：用户取消时立即停止喵~
 	if walk.MsgBox(lp.Form(), "删除 Lolia 隧道", confirmMessage, walk.MsgBoxYesNo|walk.MsgBoxIconWarning) == walk.DlgCmdNo {
 		// 返回等待用户操作喵~
@@ -1073,9 +1577,9 @@ func (lp *LoliaPage) deleteSelectedTunnels() {
 	}()
 }
 
-// importSelectedTunnels 按节点分组获取标准配置、合并为原版 frpc 配置并运行喵~
-func (lp *LoliaPage) importSelectedTunnels() {
-	// 喵~防御：操作进行中时不重复导入喵~
+// startSelectedTunnels 按节点分组获取标准配置、合并为原版 frpc 配置并运行喵~
+func (lp *LoliaPage) startSelectedTunnels() {
+	// 喵~防御：操作进行中时不重复启动喵~
 	if lp.busy {
 		// 直接返回喵~
 		return
@@ -1085,7 +1589,7 @@ func (lp *LoliaPage) importSelectedTunnels() {
 	// 喵~防御：没有选中隧道时提示用户喵~
 	if len(selectedIndexes) == 0 {
 		// 提示用户选择至少一条隧道喵~
-		showWarningMessage(lp.Form(), "导入 Lolia 隧道", "请先选择至少一条隧道。")
+		showWarningMessage(lp.Form(), "启动 Lolia 隧道", "请先选择至少一条隧道。")
 		// 返回等待用户选择喵~
 		return
 	}
@@ -1095,7 +1599,7 @@ func (lp *LoliaPage) importSelectedTunnels() {
 	for _, selectedIndex := range selectedIndexes {
 		// 喵~防御：跳过无效索引喵~
 		tunnel, ok := lp.tunnelModel.TunnelAt(selectedIndex)
-		// 索引有效时加入导入列表喵~
+		// 索引有效时加入启动列表喵~
 		if ok {
 			// 追加隧道摘要喵~
 			selectedTunnels = append(selectedTunnels, tunnel)
@@ -1104,24 +1608,24 @@ func (lp *LoliaPage) importSelectedTunnels() {
 	// 喵~防御：没有有效隧道时提示用户喵~
 	if len(selectedTunnels) == 0 {
 		// 提示刷新后重试喵~
-		showWarningMessage(lp.Form(), "导入 Lolia 隧道", "没有可导入的有效隧道，请刷新后重试。")
+		showWarningMessage(lp.Form(), "启动 Lolia 隧道", "没有可启动的有效隧道，请刷新后重试。")
 		// 返回喵~
 		return
 	}
-	// 开始互斥导入操作喵~
+	// 开始互斥启动操作喵~
 	if !lp.beginBusy() {
 		// 直接返回喵~
 		return
 	}
 	// 显示正在获取标准配置状态喵~
-	lp.setStatus("正在获取所选隧道的标准 frpc 配置...")
+	lp.setStatus("正在准备所选隧道的原版 frpc 配置并启动...")
 	// 复制节点快照供后台线程读取，避免 UI 线程同时修改切片喵~
 	nodeSnapshot := append([]lolia.Node(nil), lp.nodes...)
 	// 后台获取配置并完成纯数据合并喵~
 	go func() {
 		// 按节点 ID 分组，保证同一节点的多条隧道进入同一个 frpc 配置喵~
 		groupedSources := make(map[int][]loliaimport.TunnelSource)
-		// 记录节点 ID 的首次出现顺序，保证导入结果稳定喵~
+		// 记录节点 ID 的首次出现顺序，保证启动结果稳定喵~
 		nodeOrder := make([]int, 0)
 		// 按节点 ID 查找节点名喵~
 		nodeNames := make(map[int]string)
@@ -1130,7 +1634,7 @@ func (lp *LoliaPage) importSelectedTunnels() {
 			// 记录节点名称喵~
 			nodeNames[node.ID] = node.Name
 		}
-		// 收集导入过程中遇到的错误喵~
+		// 收集启动过程中遇到的错误喵~
 		problems := make([]string, 0)
 		// 逐条获取标准配置喵~
 		for _, tunnel := range selectedTunnels {
@@ -1150,7 +1654,7 @@ func (lp *LoliaPage) importSelectedTunnels() {
 			}
 			// 请求该隧道的标准 frpc 配置喵~
 			frpcConfig, err := lp.client.GetFrpcConfig(lp.ctx, tunnel.Name)
-			// 喵~防御：任一配置获取失败时不把不完整隧道集合当成成功导入喵~
+			// 喵~防御：任一配置获取失败时不把不完整隧道集合当成成功启动喵~
 			if err != nil {
 				// 记录获取配置失败原因喵~
 				problems = append(problems, fmt.Sprintf("%s：%s", displayName, loliaFriendlyError(err)))
@@ -1184,7 +1688,7 @@ func (lp *LoliaPage) importSelectedTunnels() {
 				StandardTOML: frpcConfig.Standard,
 			})
 		}
-		// 准备按节点构建后的导入任务喵~
+		// 准备按节点构建后的启动任务喵~
 		type preparedNodeProfile struct {
 			// nodeID 是目标 Lolia 节点 ID 喵~
 			nodeID int
@@ -1213,10 +1717,10 @@ func (lp *LoliaPage) importSelectedTunnels() {
 		}
 		// 回到 UI 线程执行配置列表更新与服务启动喵~
 		lp.uiUpdate(func() {
-			// 记录成功导入的节点配置数量喵~
-			importedNodeCount := 0
-			// 记录成功导入的隧道数量喵~
-			importedTunnelCount := 0
+			// 记录成功启动的节点服务数量喵~
+			startedNodeCount := 0
+			// 记录成功启动的隧道数量喵~
+			startedTunnelCount := 0
 			// 逐个保存节点配置并启动服务喵~
 			for _, preparedProfile := range preparedProfiles {
 				// 把配置加入或更新到普通 frpmgr 配置列表喵~
@@ -1238,30 +1742,228 @@ func (lp *LoliaPage) importSelectedTunnels() {
 						continue
 					}
 				} else {
-					// 停止状态的新配置交给原服务层创建并启动 Windows 服务喵~
-					if err = lp.confPage.detailView.panelView.StartService(conf); err != nil {
+					// 同步创建并启动 Windows 服务，只有真实成功才计入启动数量喵~
+					if err = lp.confPage.detailView.panelView.StartServiceSync(conf); err != nil {
 						// 记录启动错误喵~
 						problems = append(problems, fmt.Sprintf("节点 %d 启动失败：%s", preparedProfile.nodeID, err.Error()))
 						// 继续处理其他节点喵~
 						continue
 					}
 				}
-				// 增加成功节点计数喵~
-				importedNodeCount++
-				// 增加成功导入的隧道计数喵~
-				importedTunnelCount += preparedProfile.tunnelCount
+				// 增加成功节点服务计数喵~
+				startedNodeCount++
+				// 增加成功启动的隧道计数喵~
+				startedTunnelCount += preparedProfile.tunnelCount
 			}
 			// 结束互斥操作喵~
 			lp.endBusy()
 			// 喵~防御：只要存在获取、合并、保存或启动错误，就明确展示部分失败结果喵~
 			if len(problems) > 0 {
-				// 构造包含成功数量和失败原因的摘要喵~
-				summary := fmt.Sprintf("已导入并提交启动 %d 条隧道（%d 个节点配置），仍存在问题：%s", importedTunnelCount, importedNodeCount, strings.Join(problems, "；"))
-				// 显示部分失败提示喵~
-				showWarningMessage(lp.Form(), "导入 Lolia 隧道", summary)
+				// 全部失败时不要显示“已启动 0 条”的成功措辞喵~
+				if startedNodeCount == 0 {
+					// 直接展示失败原因喵~
+					showWarningMessage(lp.Form(), "启动 Lolia 隧道", "启动失败："+strings.Join(problems, "；"))
+				} else {
+					// 构造包含成功数量和失败原因的摘要喵~
+					summary := fmt.Sprintf("已启动 %d 条隧道（%d 个节点服务），仍存在问题：%s", startedTunnelCount, startedNodeCount, strings.Join(problems, "；"))
+					// 显示部分失败提示喵~
+					showWarningMessage(lp.Form(), "启动 Lolia 隧道", summary)
+				}
 			} else {
-				// 显示成功导入与启动提示喵~
-				showInfoMessage(lp.Form(), "导入 Lolia 隧道", fmt.Sprintf("已导入并提交启动 %d 条隧道，共 %d 个节点配置；可在“配置”页查看运行状态。", importedTunnelCount, importedNodeCount))
+				// 显示成功启动提示喵~
+				showInfoMessage(lp.Form(), "启动 Lolia 隧道", fmt.Sprintf("已启动 %d 条隧道，共 %d 个节点服务；可在“配置”页查看运行状态。", startedTunnelCount, startedNodeCount))
+			}
+			// 刷新 Lolia 列表喵~
+			lp.refreshAll()
+		})
+	}()
+}
+
+// stopSelectedTunnels 停止所选隧道所在节点的原版 frpc 服务喵~
+func (lp *LoliaPage) stopSelectedTunnels() {
+	// 喵~防御：操作进行中时不重复停止喵~
+	if lp.busy {
+		// 直接返回喵~
+		return
+	}
+	// 读取隧道表当前选中的行索引喵~
+	selectedIndexes := lp.tunnelTable.SelectedIndexes()
+	// 喵~防御：未选中隧道时提示用户喵~
+	if len(selectedIndexes) == 0 {
+		// 提示用户先选择隧道喵~
+		showWarningMessage(lp.Form(), "停止 Lolia 隧道", "请先选择要停止的隧道。")
+		// 返回等待用户选择喵~
+		return
+	}
+	// 用集合记录需要停止的节点 ID，避免重复停止同一个服务喵~
+	nodeIDSet := make(map[int]struct{})
+	// 按用户选择顺序保存节点 ID，便于结果说明和问题定位喵~
+	nodeIDs := make([]int, 0, len(selectedIndexes))
+	// 收集选中项缺少节点 ID 等问题喵~
+	problems := make([]string, 0)
+	// 逐个读取选中隧道摘要喵~
+	for _, selectedIndex := range selectedIndexes {
+		// 喵~防御：跳过已经过期的索引喵~
+		tunnel, ok := lp.tunnelModel.TunnelAt(selectedIndex)
+		// 喵~防御：索引失效时记录问题并继续处理其他选中项喵~
+		if !ok {
+			// 记录已失效的选中项喵~
+			problems = append(problems, "存在已失效的选中项，请刷新后重试")
+			// 继续处理其他选中项喵~
+			continue
+		}
+		// 喵~防御：没有节点 ID 时无法定位本地服务喵~
+		if tunnel.NodeID <= 0 {
+			// 使用备注或隧道名标识问题项喵~
+			displayName := tunnel.Remark
+			// 备注为空时使用隧道名喵~
+			if strings.TrimSpace(displayName) == "" {
+				// 使用隧道名喵~
+				displayName = tunnel.Name
+			}
+			// 记录缺少节点 ID 的问题喵~
+			problems = append(problems, fmt.Sprintf("%s：缺少节点 ID", displayName))
+			// 继续处理其他选中项喵~
+			continue
+		}
+		// 首次遇到该节点时记录顺序喵~
+		if _, exists := nodeIDSet[tunnel.NodeID]; !exists {
+			// 记录节点 ID 喵~
+			nodeIDSet[tunnel.NodeID] = struct{}{}
+			// 追加节点顺序喵~
+			nodeIDs = append(nodeIDs, tunnel.NodeID)
+		}
+	}
+	// 喵~防御：没有有效节点可停止时提示用户喵~
+	if len(nodeIDs) == 0 {
+		// 提示刷新后重试喵~
+		showWarningMessage(lp.Form(), "停止 Lolia 隧道", "没有可停止的有效节点，请刷新后重试。")
+		// 返回喵~
+		return
+	}
+	// 明确说明同一节点共用服务，停止会影响该节点下的其他隧道喵~
+	confirmMessage := fmt.Sprintf("确定要停止所选隧道所在的 %d 个节点服务吗？\n\n同一节点的 Lolia 隧道共用一个原版 frpc 服务，停止后该节点下的其他隧道也会停止。本地配置会保留。", len(nodeIDs))
+	// 喵~防御：用户取消时立即停止喵~
+	if walk.MsgBox(lp.Form(), "停止 Lolia 隧道", confirmMessage, walk.MsgBoxYesNo|walk.MsgBoxIconWarning) == walk.DlgCmdNo {
+		// 返回等待用户操作喵~
+		return
+	}
+	// 开始互斥停止操作喵~
+	if !lp.beginBusy() {
+		// 直接返回喵~
+		return
+	}
+	// 显示正在停止状态喵~
+	lp.setStatus("正在停止所选隧道所在的节点服务...")
+	// 后台逐个停止节点服务，避免网络或服务操作阻塞事件循环喵~
+	go func() {
+		// 记录成功停止的节点服务数量喵~
+		stoppedNodeCount := 0
+		// 记录当前未运行的节点服务数量喵~
+		alreadyStoppedNodeCount := 0
+		// 逐个停止节点服务喵~
+		for _, nodeID := range nodeIDs {
+			// 记录当前节点的停止结果标记喵~
+			stopped := false
+			// 记录当前节点当前未运行的标记喵~
+			alreadyStopped := false
+			// 记录当前节点是否正在启动或停止中喵~
+			transitioning := false
+			// 记录当前节点查找配置的错误喵~
+			var lookupErr error
+			// 记录当前节点服务停止错误喵~
+			var stopErr error
+			// 把配置查找和服务停止投递回 UI 线程执行，避免跨线程操作控件喵~
+			lp.uiUpdate(func() {
+				// 按节点 ID 查找本地已有的 Lolia 节点服务配置喵~
+				conf, found, err := lp.confPage.confView.loliaProfileForNode(nodeID)
+				// 喵~防御：查找配置失败时记录错误喵~
+				if err != nil {
+					// 保存查找错误喵~
+					lookupErr = err
+					// 返回等待外层记录问题喵~
+					return
+				}
+				// 喵~防御：没有找到本地服务配置时记录为未找到喵~
+				if !found {
+					// 保存未找到错误喵~
+					lookupErr = fmt.Errorf("未找到本地服务配置")
+					// 返回等待外层记录问题喵~
+					return
+				}
+				// 根据配置状态决定是否停止服务喵~
+				switch conf.State {
+				case consts.ConfigStateStarted:
+					// 喵~防御：调用现有服务层停止服务，失败时保留配置并记录错误喵~
+					if err := lp.confPage.detailView.panelView.StopService(conf); err != nil {
+						// 保存停止错误喵~
+						stopErr = err
+						// 返回等待外层记录问题喵~
+						return
+					}
+					// 标记当前节点服务已停止喵~
+					stopped = true
+				case consts.ConfigStateStarting, consts.ConfigStateStopping:
+					// 正在启动或停止中的服务不重复操作喵~
+					transitioning = true
+				default:
+					// 其他状态视为当前未运行喵~
+					alreadyStopped = true
+				}
+			})
+			// 喵~防御：页面已关闭或查找配置失败时记录问题喵~
+			if lookupErr != nil {
+				// 记录当前节点问题喵~
+				problems = append(problems, fmt.Sprintf("节点 %d：%s", nodeID, lookupErr.Error()))
+				// 继续处理其他节点喵~
+				continue
+			}
+			// 喵~防御：停止服务失败时记录问题喵~
+			if stopErr != nil {
+				// 记录当前节点停止错误喵~
+				problems = append(problems, fmt.Sprintf("节点 %d 停止失败：%s", nodeID, stopErr.Error()))
+				// 继续处理其他节点喵~
+				continue
+			}
+			// 喵~防御：正在启动或停止中的服务需要用户稍后重试喵~
+			if transitioning {
+				// 记录状态切换中的问题喵~
+				problems = append(problems, fmt.Sprintf("节点 %d：服务正在启动或停止中，请稍后重试", nodeID))
+				// 继续处理其他节点喵~
+				continue
+			}
+			// 喵~防御：当前未运行的服务不误报为刚刚停止喵~
+			if alreadyStopped {
+				// 增加未运行节点计数喵~
+				alreadyStoppedNodeCount++
+				// 继续处理其他节点喵~
+				continue
+			}
+			// 记录成功停止的节点服务数量喵~
+			if stopped {
+				// 增加成功停止计数喵~
+				stoppedNodeCount++
+			}
+		}
+		// 回到 UI 线程更新状态和结果提示喵~
+		lp.uiUpdate(func() {
+			// 结束互斥操作喵~
+			lp.endBusy()
+			// 喵~防御：存在问题时明确报告已停止数量和问题喵~
+			if len(problems) > 0 {
+				// 构造部分成功摘要喵~
+				summary := fmt.Sprintf("已停止 %d 个节点服务，仍存在问题：%s", stoppedNodeCount, strings.Join(problems, "；"))
+				// 显示部分失败消息喵~
+				showWarningMessage(lp.Form(), "停止 Lolia 隧道", summary)
+			} else if stoppedNodeCount == 0 {
+				// 所有节点服务当前都未运行时给出说明喵~
+				showInfoMessage(lp.Form(), "停止 Lolia 隧道", "所选节点服务当前未在运行。")
+			} else if alreadyStoppedNodeCount > 0 {
+				// 说明已停止数量和原本未运行数量喵~
+				showInfoMessage(lp.Form(), "停止 Lolia 隧道", fmt.Sprintf("已停止 %d 个节点服务，另有 %d 个当前未运行。", stoppedNodeCount, alreadyStoppedNodeCount))
+			} else {
+				// 显示全部停止成功消息喵~
+				showInfoMessage(lp.Form(), "停止 Lolia 隧道", fmt.Sprintf("已停止 %d 个节点服务。", stoppedNodeCount))
 			}
 			// 刷新 Lolia 列表喵~
 			lp.refreshAll()

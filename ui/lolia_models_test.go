@@ -13,6 +13,9 @@ import (
 	// time 用于验证会话到期时间的往返喵~
 	"time"
 
+	// walk 提供排序方向常量喵~
+	"github.com/lxn/walk"
+
 	// lolia 提供节点与令牌模型喵~
 	"github.com/koho/frpmgr/pkg/lolia"
 )
@@ -314,4 +317,203 @@ func TestShouldRefreshOAuth(t *testing.T) {
 		// 伪造到期时间会导致后续刷新判断错误喵~
 		t.Fatalf("零秒有效期应返回零值到期时间")
 	}
+}
+
+// TestLoliaNodeModelFilterAndSort 验证节点表搜索、标签筛选和列头排序喵~
+func TestLoliaNodeModelFilterAndSort(t *testing.T) {
+	// 创建空节点模型喵~
+	model := newLoliaNodeModel()
+	// 准备包含在线、离线和已认证状态的测试节点喵~
+	model.SetNodes([]lolia.Node{
+		{ID: 2, Name: "beta", Status: "online", RegionCode: "HK", SupportedProtocols: []string{"tcp"}, Bandwidth: 100, Load: testLoliaFloatPointer(20), HighTraffic: true},
+		{ID: 1, Name: "alpha", Status: "offline", RegionCode: "CN", SupportedProtocols: []string{"udp"}, Bandwidth: 300},
+		{ID: 3, Name: "gamma", Status: "authenticated", RegionCode: "JP", SupportedProtocols: []string{"tcp", "udp"}, Bandwidth: 50, NeedKYC: true},
+	})
+	// 未筛选时显示全部节点喵~
+	if model.RowCount() != 3 {
+		// 行数错误会影响界面展示喵~
+		t.Fatalf("未筛选节点行数 = %d，期望 3", model.RowCount())
+	}
+	// 按协议搜索 tcp 应只留下两个节点喵~
+	model.SetFilter(loliaNodeFilter{Query: "tcp"})
+	// 核对筛选结果数量喵~
+	if model.RowCount() != 2 {
+		// 协议筛选未生效会影响用户选择节点喵~
+		t.Fatalf("tcp 筛选节点行数 = %d，期望 2", model.RowCount())
+	}
+	// 开启在线标签后应排除离线节点喵~
+	model.SetFilter(loliaNodeFilter{OnlineOnly: true})
+	// 核对在线与已认证节点都被保留喵~
+	if model.RowCount() != 2 {
+		// 在线标签过滤数量错误喵~
+		t.Fatalf("仅在线节点行数 = %d，期望 2", model.RowCount())
+	}
+	// 按地区 HK 搜索应只留下一个节点喵~
+	model.SetFilter(loliaNodeFilter{Query: "hk"})
+	// 核对地区搜索区分大小写不敏感喵~
+	if model.RowCount() != 1 {
+		// 地区筛选未生效喵~
+		t.Fatalf("地区筛选节点行数 = %d，期望 1", model.RowCount())
+	}
+	// 清除筛选以验证排序喵~
+	model.SetFilter(loliaNodeFilter{})
+	// 勾选需实名标签后只应留下需要实名认证的节点喵~
+	model.SetFilter(loliaNodeFilter{NeedKYC: true})
+	// 核对需实名标签过滤结果喵~
+	if model.RowCount() != 1 {
+		// 需实名标签过滤数量错误喵~
+		t.Fatalf("需实名节点行数 = %d，期望 1", model.RowCount())
+	}
+	// 勾选大流量标签后只应留下大流量节点喵~
+	model.SetFilter(loliaNodeFilter{HighTraffic: true})
+	// 核对大流量标签过滤结果喵~
+	if model.RowCount() != 1 {
+		// 大流量标签过滤数量错误喵~
+		t.Fatalf("大流量节点行数 = %d，期望 1", model.RowCount())
+	}
+	// 选择 JP 地区标签后只应留下日本节点喵~
+	model.SetFilter(loliaNodeFilter{RegionCode: "jp"})
+	// 核对地区标签过滤结果喵~
+	if model.RowCount() != 1 {
+		// 地区标签过滤数量错误喵~
+		t.Fatalf("JP 地区节点行数 = %d，期望 1", model.RowCount())
+	}
+	// 组合在线标签与 HK 地区标签时只保留同时满足条件的节点喵~
+	model.SetFilter(loliaNodeFilter{OnlineOnly: true, RegionCode: "HK"})
+	// 核对组合标签过滤结果喵~
+	if model.RowCount() != 1 {
+		// 组合标签过滤数量错误喵~
+		t.Fatalf("在线且 HK 地区节点行数 = %d，期望 1", model.RowCount())
+	}
+	// 清除筛选以验证排序喵~
+	model.SetFilter(loliaNodeFilter{})
+	// 按 ID 升序排列喵~
+	if err := model.Sort(0, walk.SortAscending); err != nil {
+		// 排序不应返回错误喵~
+		t.Fatalf("节点 ID 升序失败：%v", err)
+	}
+	// 核对首行 ID 为 1 喵~
+	if firstNode, ok := model.NodeAt(0); !ok || firstNode.ID != 1 {
+		// 排序结果错误喵~
+		t.Fatalf("节点 ID 升序首行 = %+v，ok=%v", firstNode, ok)
+	}
+	// 按 ID 降序排列喵~
+	if err := model.Sort(0, walk.SortDescending); err != nil {
+		// 排序不应返回错误喵~
+		t.Fatalf("节点 ID 降序失败：%v", err)
+	}
+	// 核对首行 ID 为 3 喵~
+	if firstNode, ok := model.NodeAt(0); !ok || firstNode.ID != 3 {
+		// 排序结果错误喵~
+		t.Fatalf("节点 ID 降序首行 = %+v，ok=%v", firstNode, ok)
+	}
+	// 按带宽升序排列，应优先显示 50 Mbps 节点喵~
+	if err := model.Sort(5, walk.SortAscending); err != nil {
+		// 数值列排序不应返回错误喵~
+		t.Fatalf("节点带宽升序失败：%v", err)
+	}
+	// 核对数值排序没有按字符串比较喵~
+	if firstNode, ok := model.NodeAt(0); !ok || firstNode.Bandwidth != 50 {
+		// 数值排序错误喵~
+		t.Fatalf("节点带宽升序首行 = %+v，ok=%v", firstNode, ok)
+	}
+	// 取消排序后应恢复接口返回顺序喵~
+	if err := model.Sort(-1, walk.SortAscending); err != nil {
+		// 取消排序不应返回错误喵~
+		t.Fatalf("取消节点排序失败：%v", err)
+	}
+	// 核对原始首行 ID 为 2 喵~
+	if firstNode, ok := model.NodeAt(0); !ok || firstNode.ID != 2 {
+		// 取消排序未恢复原始顺序喵~
+		t.Fatalf("取消节点排序后首行 = %+v，ok=%v", firstNode, ok)
+	}
+	// 核对有效列可排序、越界列不可排序喵~
+	if !model.ColumnSortable(0) || model.ColumnSortable(loliaNodeColumnCount) {
+		// 列可排序判断错误喵~
+		t.Fatalf("节点列可排序判断错误")
+	}
+	// 喵~防御：越界列排序应返回错误喵~
+	if model.Sort(loliaNodeColumnCount, walk.SortAscending) == nil {
+		// 越界列不应被接受喵~
+		t.Fatalf("越界节点排序列应返回错误")
+	}
+}
+
+// TestLoliaTunnelModelFilterAndSort 验证隧道表搜索、标签筛选和列头排序喵~
+func TestLoliaTunnelModelFilterAndSort(t *testing.T) {
+	// 创建空隧道模型喵~
+	model := newLoliaTunnelModel()
+	// 准备在线、离线以及不同带宽的测试隧道喵~
+	model.SetTunnels([]lolia.TunnelSummary{
+		{Name: "b", Remark: "ssh", Type: "tcp", Status: "active", LocalIP: "127.0.0.1", LocalPort: 22, NodeName: "A", BandwidthLimit: 100},
+		{Name: "a", Remark: "web", Type: "http", Status: "inactive", CustomDomain: "example.com", NodeName: "B", BandwidthLimit: 50},
+		{Name: "c", Remark: "ssh2", Type: "tcp", Status: "active", LocalIP: "127.0.0.1", LocalPort: 2222, NodeName: "A", BandwidthLimit: 200},
+	})
+	// 按备注搜索 ssh 应只留下两个隧道喵~
+	model.SetFilter(loliaTunnelFilter{Query: "ssh"})
+	// 核对筛选结果数量喵~
+	if model.RowCount() != 2 {
+		// 备注筛选未生效会影响用户定位隧道喵~
+		t.Fatalf("ssh 筛选隧道行数 = %d，期望 2", model.RowCount())
+	}
+	// 开启在线标签后应排除 inactive 隧道喵~
+	model.SetFilter(loliaTunnelFilter{OnlineOnly: true})
+	// 核对在线隧道数量喵~
+	if model.RowCount() != 2 {
+		// 在线标签过滤数量错误喵~
+		t.Fatalf("仅在线隧道行数 = %d，期望 2", model.RowCount())
+	}
+	// 按自定义域名搜索应只留下 web 隧道喵~
+	model.SetFilter(loliaTunnelFilter{Query: "example.com"})
+	// 核对域名搜索命中喵~
+	if model.RowCount() != 1 {
+		// 域名筛选未生效喵~
+		t.Fatalf("域名筛选隧道行数 = %d，期望 1", model.RowCount())
+	}
+	// 清除筛选以验证排序喵~
+	// 选择 HTTP 类型标签后只应留下 HTTP 隧道喵~
+	model.SetFilter(loliaTunnelFilter{TunnelType: "http"})
+	// 核对协议类型标签过滤结果喵~
+	if model.RowCount() != 1 {
+		// 协议类型标签过滤数量错误喵~
+		t.Fatalf("HTTP 类型隧道行数 = %d，期望 1", model.RowCount())
+	}
+	// 清除筛选以验证排序喵~
+	model.SetFilter(loliaTunnelFilter{})
+	// 按带宽限制升序排列喵~
+	if err := model.Sort(7, walk.SortAscending); err != nil {
+		// 数值列排序不应返回错误喵~
+		t.Fatalf("隧道带宽升序失败：%v", err)
+	}
+	// 核对首行带宽限制为 50 喵~
+	if firstTunnel, ok := model.TunnelAt(0); !ok || firstTunnel.BandwidthLimit != 50 {
+		// 数值排序错误喵~
+		t.Fatalf("隧道带宽升序首行 = %+v，ok=%v", firstTunnel, ok)
+	}
+	// 按隧道名降序排列喵~
+	if err := model.Sort(1, walk.SortDescending); err != nil {
+		// 文本列排序不应返回错误喵~
+		t.Fatalf("隧道名降序失败：%v", err)
+	}
+	// 核对首行隧道名为 c 喵~
+	if firstTunnel, ok := model.TunnelAt(0); !ok || firstTunnel.Name != "c" {
+		// 文本排序错误喵~
+		t.Fatalf("隧道名降序首行 = %+v，ok=%v", firstTunnel, ok)
+	}
+	// 核对有效列可排序、越界列不可排序喵~
+	if !model.ColumnSortable(0) || model.ColumnSortable(loliaTunnelColumnCount) {
+		// 列可排序判断错误喵~
+		t.Fatalf("隧道列可排序判断错误")
+	}
+	// 喵~防御：越界列排序应返回错误喵~
+	if model.Sort(loliaTunnelColumnCount, walk.SortAscending) == nil {
+		// 越界列不应被接受喵~
+		t.Fatalf("越界隧道排序列应返回错误")
+	}
+}
+
+// testLoliaFloatPointer 返回测试用浮点数指针喵~
+func testLoliaFloatPointer(value float64) *float64 {
+	// 返回局部变量地址供可空指标测试使用喵~
+	return &value
 }

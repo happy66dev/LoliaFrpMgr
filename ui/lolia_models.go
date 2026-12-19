@@ -4,6 +4,8 @@ package ui
 import (
 	// fmt 用于拼接端口、负载和带宽等展示文本喵~
 	"fmt"
+	// sort 用于按列头选择对节点和隧道进行稳定排序喵~
+	"sort"
 	// strconv 用于把数字 ID 和端口转换为字符串喵~
 	"strconv"
 	// strings 用于处理协议、状态和空值展示喵~
@@ -16,24 +18,54 @@ import (
 	"github.com/koho/frpmgr/pkg/lolia"
 )
 
+// loliaNodeColumnCount 是节点表的列数，供排序校验使用喵~
+const loliaNodeColumnCount = 12
+
+// loliaTunnelColumnCount 是隧道表的列数，供排序校验使用喵~
+const loliaTunnelColumnCount = 9
+
 // loliaNodeRow 是节点表的一行展示数据喵~
 type loliaNodeRow struct {
 	// Node 是该行对应的原始 Lolia 节点信息喵~
 	Node lolia.Node
 }
 
+// loliaNodeFilter 是节点表的搜索与标签筛选条件喵~
+type loliaNodeFilter struct {
+	// Query 是搜索关键字，匹配节点 ID、名称、协议、状态和备注等文本喵~
+	Query string
+	// OnlineOnly 表示是否只显示在线或已认证节点喵~
+	OnlineOnly bool
+	// NeedKYC 表示是否只显示需要实名认证的节点喵~
+	NeedKYC bool
+	// HighTraffic 表示是否只显示大流量节点喵~
+	HighTraffic bool
+	// RegionCode 是地区代码筛选，空字符串表示全部区域喵~
+	RegionCode string
+}
+
 // loliaNodeModel 是 Lolia 节点表使用的只读模型喵~
 type loliaNodeModel struct {
 	// ReflectTableModelBase 提供 walk 表格通知机制喵~
 	walk.ReflectTableModelBase
+	// all 保存当前账号返回的全部节点行喵~
+	all []*loliaNodeRow
 	// items 是当前展示的节点行喵~
 	items []*loliaNodeRow
+	// filter 保存搜索关键字和在线、实名、大流量、地区标签条件喵~
+	filter loliaNodeFilter
+	// sortColumn 是当前排序列索引，-1 表示保持接口返回顺序喵~
+	sortColumn int
+	// sortOrder 是当前升序或降序方向喵~
+	sortOrder walk.SortOrder
+	// sortChangedPublisher 用于通知 TableView 刷新列头排序图标喵~
+	sortChangedPublisher walk.EventPublisher
 }
 
 // newLoliaNodeModel 创建一个空的节点表格模型喵~
 func newLoliaNodeModel() *loliaNodeModel {
 	// 返回可直接绑定到 TableView 的模型喵~
-	return &loliaNodeModel{}
+	return &loliaNodeModel{sortColumn: -1, sortOrder: walk.SortAscending}
 }
 
 // SetNodes 用最新节点快照替换表格内容并通知原生控件刷新喵~
@@ -47,10 +79,153 @@ func (m *loliaNodeModel) SetNodes(nodes []lolia.Node) {
 		// 追加新的节点行喵~
 		rows = append(rows, &loliaNodeRow{Node: nodeCopy})
 	}
-	// 替换当前行集合喵~
-	m.items = rows
+	// 保存全部节点行，供筛选和排序后重新计算展示集合喵~
+	m.all = rows
+	// 按当前筛选和排序条件刷新表格喵~
+	m.applyView()
+}
+
+// SetFilter 设置节点表的搜索关键字与标签筛选条件喵~
+func (m *loliaNodeModel) SetFilter(filter loliaNodeFilter) {
+	// 统一关键字大小写和两侧空白，方便匹配名称、协议和状态喵~
+	filter.Query = strings.ToLower(strings.TrimSpace(filter.Query))
+	// 统一地区代码大小写并清理两侧空白喵~
+	filter.RegionCode = strings.ToUpper(strings.TrimSpace(filter.RegionCode))
+	// 保存完整的节点筛选条件喵~
+	m.filter = filter
+	// 重新计算展示行并刷新表格喵~
+	m.applyView()
+}
+
+// applyView 按筛选条件生成展示行并应用当前排序喵~
+func (m *loliaNodeModel) applyView() {
+	// 分配筛选后的行切片喵~
+	visibleRows := make([]*loliaNodeRow, 0, len(m.all))
+	// 逐行检查是否满足搜索和标签条件喵~
+	for _, row := range m.all {
+		// 喵~防御：nil 行没有可展示节点，直接跳过喵~
+		if row == nil {
+			// 跳过无效行喵~
+			continue
+		}
+		// 满足条件时加入展示集合喵~
+		if m.matchesFilter(row) {
+			// 追加可见行喵~
+			visibleRows = append(visibleRows, row)
+		}
+	}
+	// 喵~防御：列索引无效时保持接口顺序，避免越界比较喵~
+	if m.sortColumn >= 0 && m.sortColumn < loliaNodeColumnCount {
+		// 使用稳定排序保持同值行之间的原有顺序喵~
+		sort.SliceStable(visibleRows, func(leftIndex int, rightIndex int) bool {
+			// 比较当前排序列的节点值喵~
+			comparison := compareLoliaNodeRows(visibleRows[leftIndex], visibleRows[rightIndex], m.sortColumn)
+			// 降序时反转比较结果喵~
+			if m.sortOrder == walk.SortDescending {
+				// 降序让较大的值排在前面喵~
+				return comparison > 0
+			}
+			// 升序让较小的值排在前面喵~
+			return comparison < 0
+		})
+	}
+	// 保存筛选和排序后的展示行喵~
+	m.items = visibleRows
 	// 通知 TableView 重置全部行喵~
 	m.PublishRowsReset()
+}
+
+// matchesFilter 判断节点行是否满足搜索关键字和全部标签条件喵~
+func (m *loliaNodeModel) matchesFilter(row *loliaNodeRow) bool {
+	// 取得节点原始数据喵~
+	node := row.Node
+	// 喵~防御：在线标签只允许 online 和 authenticated 状态喵~
+	if m.filter.OnlineOnly && !loliaNodeIsOnline(node) {
+		// 离线或未知状态不显示喵~
+		return false
+	}
+	// 喵~防御：勾选需实名标签时只保留要求实名认证的节点喵~
+	if m.filter.NeedKYC && !node.NeedKYC {
+		// 不需要实名的节点不显示喵~
+		return false
+	}
+	// 喵~防御：勾选大流量标签时只保留大流量节点喵~
+	if m.filter.HighTraffic && !node.HighTraffic {
+		// 非大流量节点不显示喵~
+		return false
+	}
+	// 喵~防御：选择地区标签时只保留地区代码一致的节点喵~
+	if m.filter.RegionCode != "" && !strings.EqualFold(strings.TrimSpace(node.RegionCode), m.filter.RegionCode) {
+		// 其他地区节点不显示喵~
+		return false
+	}
+	// 喵~防御：关键字为空时无需拼接搜索文本喵~
+	if m.filter.Query == "" {
+		// 保留所有满足在线条件的节点喵~
+		return true
+	}
+	// 把用户能看到的节点字段拼成不区分大小写的搜索文本喵~
+	searchText := strings.ToLower(strings.Join([]string{
+		strconv.Itoa(node.ID),
+		node.Name,
+		node.Status,
+		loliaNodeStatusText(node.Status),
+		node.RegionCode,
+		strings.Join(node.SupportedProtocols, " "),
+		node.Remark,
+		node.FrpsVersion,
+		node.AgentVersion,
+	}, " "))
+	// 检查关键字是否出现在节点文本中喵~
+	return strings.Contains(searchText, m.filter.Query)
+}
+
+// ColumnSortable 返回节点表的指定列是否允许点击列头排序喵~
+func (m *loliaNodeModel) ColumnSortable(col int) bool {
+	// 喵~防御：只允许节点表中真实存在的列索引喵~
+	return col >= 0 && col < loliaNodeColumnCount
+}
+
+// Sort 按列索引和排序方向重排节点表喵~
+func (m *loliaNodeModel) Sort(col int, order walk.SortOrder) error {
+	// 喵~防御：-1 表示取消排序，其他越界列索引必须拒绝喵~
+	if col < -1 || col >= loliaNodeColumnCount {
+		// 返回列索引错误喵~
+		return fmt.Errorf("invalid Lolia node sort column: %d", col)
+	}
+	// 喵~防御：未知排序方向回退到升序喵~
+	if order != walk.SortAscending && order != walk.SortDescending {
+		// 使用安全的升序方向喵~
+		order = walk.SortAscending
+	}
+	// 保存当前排序列喵~
+	m.sortColumn = col
+	// 保存当前排序方向喵~
+	m.sortOrder = order
+	// 按新排序条件刷新展示行喵~
+	m.applyView()
+	// 通知 TableView 更新列头排序图标喵~
+	m.sortChangedPublisher.Publish()
+	// 返回排序成功喵~
+	return nil
+}
+
+// SortChanged 返回节点表排序变化事件喵~
+func (m *loliaNodeModel) SortChanged() *walk.Event {
+	// 返回事件发布器的原生事件喵~
+	return m.sortChangedPublisher.Event()
+}
+
+// SortedColumn 返回节点表当前排序列索引喵~
+func (m *loliaNodeModel) SortedColumn() int {
+	// 返回当前排序列，-1 表示未排序喵~
+	return m.sortColumn
+}
+
+// SortOrder 返回节点表当前排序方向喵~
+func (m *loliaNodeModel) SortOrder() walk.SortOrder {
+	// 返回当前升序或降序方向喵~
+	return m.sortOrder
 }
 
 // RowCount 返回节点表的行数喵~
@@ -129,35 +304,191 @@ type loliaTunnelRow struct {
 	Summary lolia.TunnelSummary
 }
 
+// loliaTunnelFilter 是隧道表的搜索与标签筛选条件喵~
+type loliaTunnelFilter struct {
+	// Query 是搜索关键字，匹配备注、名称、类型、状态、节点和本地目标等文本喵~
+	Query string
+	// OnlineOnly 表示是否只显示在线隧道喵~
+	OnlineOnly bool
+	// TunnelType 是协议类型筛选，空字符串表示全部类型喵~
+	TunnelType string
+}
+
 // loliaTunnelModel 是 Lolia 隧道表使用的只读模型喵~
 type loliaTunnelModel struct {
 	// ReflectTableModelBase 提供 walk 表格通知机制喵~
 	walk.ReflectTableModelBase
+	// all 保存当前账号返回的全部隧道行喵~
+	all []*loliaTunnelRow
 	// items 是当前展示的隧道行喵~
 	items []*loliaTunnelRow
+	// filter 保存搜索关键字、在线标签和协议类型条件喵~
+	filter loliaTunnelFilter
+	// sortColumn 是当前排序列索引，-1 表示保持接口返回顺序喵~
+	sortColumn int
+	// sortOrder 是当前升序或降序方向喵~
+	sortOrder walk.SortOrder
+	// sortChangedPublisher 用于通知 TableView 刷新列头排序图标喵~
+	sortChangedPublisher walk.EventPublisher
 }
 
 // newLoliaTunnelModel 创建一个空的隧道表格模型喵~
 func newLoliaTunnelModel() *loliaTunnelModel {
 	// 返回可直接绑定到 TableView 的模型喵~
-	return &loliaTunnelModel{}
+	return &loliaTunnelModel{sortColumn: -1, sortOrder: walk.SortAscending}
 }
 
 // SetTunnels 用最新隧道快照替换表格内容并通知原生控件刷新喵~
 func (m *loliaTunnelModel) SetTunnels(tunnels []lolia.TunnelSummary) {
 	// 分配与输入长度一致的新行切片喵~
 	rows := make([]*loliaTunnelRow, 0, len(tunnels))
-	// 逐个包装隧道摘要，保留名称和节点 ID 供导入使用喵~
+	// 逐个包装隧道摘要，保留名称和节点 ID 供启动使用喵~
 	for _, tunnel := range tunnels {
 		// 把摘要复制到行对象，避免后续界面修改影响 API 原始值喵~
 		tunnelCopy := tunnel
 		// 追加新的隧道行喵~
 		rows = append(rows, &loliaTunnelRow{Summary: tunnelCopy})
 	}
-	// 替换当前行集合喵~
-	m.items = rows
+	// 保存全部隧道行，供筛选和排序后重新计算展示集合喵~
+	m.all = rows
+	// 按当前筛选和排序条件刷新表格喵~
+	m.applyView()
+}
+
+// SetFilter 设置隧道表的搜索关键字与标签筛选条件喵~
+func (m *loliaTunnelModel) SetFilter(filter loliaTunnelFilter) {
+	// 统一关键字大小写和两侧空白，方便匹配名称、类型和节点喵~
+	filter.Query = strings.ToLower(strings.TrimSpace(filter.Query))
+	// 统一协议类型大小写并清理两侧空白喵~
+	filter.TunnelType = strings.ToLower(strings.TrimSpace(filter.TunnelType))
+	// 保存完整的隧道筛选条件喵~
+	m.filter = filter
+	// 重新计算展示行并刷新表格喵~
+	m.applyView()
+}
+
+// applyView 按筛选条件生成展示行并应用当前排序喵~
+func (m *loliaTunnelModel) applyView() {
+	// 分配筛选后的行切片喵~
+	visibleRows := make([]*loliaTunnelRow, 0, len(m.all))
+	// 逐行检查是否满足搜索和标签条件喵~
+	for _, row := range m.all {
+		// 喵~防御：nil 行没有可展示隧道，直接跳过喵~
+		if row == nil {
+			// 跳过无效行喵~
+			continue
+		}
+		// 满足条件时加入展示集合喵~
+		if m.matchesFilter(row) {
+			// 追加可见行喵~
+			visibleRows = append(visibleRows, row)
+		}
+	}
+	// 喵~防御：列索引无效时保持接口顺序，避免越界比较喵~
+	if m.sortColumn >= 0 && m.sortColumn < loliaTunnelColumnCount {
+		// 使用稳定排序保持同值行之间的原有顺序喵~
+		sort.SliceStable(visibleRows, func(leftIndex int, rightIndex int) bool {
+			// 比较当前排序列的隧道值喵~
+			comparison := compareLoliaTunnelRows(visibleRows[leftIndex], visibleRows[rightIndex], m.sortColumn)
+			// 降序时反转比较结果喵~
+			if m.sortOrder == walk.SortDescending {
+				// 降序让较大的值排在前面喵~
+				return comparison > 0
+			}
+			// 升序让较小的值排在前面喵~
+			return comparison < 0
+		})
+	}
+	// 保存筛选和排序后的展示行喵~
+	m.items = visibleRows
 	// 通知 TableView 重置全部行喵~
 	m.PublishRowsReset()
+}
+
+// matchesFilter 判断隧道行是否满足搜索关键字和全部标签条件喵~
+func (m *loliaTunnelModel) matchesFilter(row *loliaTunnelRow) bool {
+	// 取得隧道摘要原始数据喵~
+	tunnel := row.Summary
+	// 喵~防御：在线标签只显示 active 或 online 状态喵~
+	if m.filter.OnlineOnly && !loliaTunnelIsOnline(tunnel) {
+		// 离线或未知状态不显示喵~
+		return false
+	}
+	// 喵~防御：选择协议类型标签时只保留类型一致的隧道喵~
+	if m.filter.TunnelType != "" && !strings.EqualFold(strings.TrimSpace(tunnel.Type), m.filter.TunnelType) {
+		// 其他协议类型不显示喵~
+		return false
+	}
+	// 喵~防御：关键字为空时无需拼接搜索文本喵~
+	if m.filter.Query == "" {
+		// 保留所有满足在线条件的隧道喵~
+		return true
+	}
+	// 把用户能看到的隧道字段拼成不区分大小写的搜索文本喵~
+	searchText := strings.ToLower(strings.Join([]string{
+		tunnel.Remark,
+		tunnel.Name,
+		tunnel.Type,
+		tunnel.Status,
+		loliaTunnelStatusText(tunnel.Status),
+		tunnel.LocalIP,
+		strconv.Itoa(tunnel.LocalPort),
+		strconv.Itoa(tunnel.RemotePort),
+		tunnel.CustomDomain,
+		tunnel.NodeName,
+		tunnel.NodeAddress,
+		tunnel.ClientVersion,
+	}, " "))
+	// 检查关键字是否出现在隧道文本中喵~
+	return strings.Contains(searchText, m.filter.Query)
+}
+
+// ColumnSortable 返回隧道表的指定列是否允许点击列头排序喵~
+func (m *loliaTunnelModel) ColumnSortable(col int) bool {
+	// 喵~防御：只允许隧道表中真实存在的列索引喵~
+	return col >= 0 && col < loliaTunnelColumnCount
+}
+
+// Sort 按列索引和排序方向重排隧道表喵~
+func (m *loliaTunnelModel) Sort(col int, order walk.SortOrder) error {
+	// 喵~防御：-1 表示取消排序，其他越界列索引必须拒绝喵~
+	if col < -1 || col >= loliaTunnelColumnCount {
+		// 返回列索引错误喵~
+		return fmt.Errorf("invalid Lolia tunnel sort column: %d", col)
+	}
+	// 喵~防御：未知排序方向回退到升序喵~
+	if order != walk.SortAscending && order != walk.SortDescending {
+		// 使用安全的升序方向喵~
+		order = walk.SortAscending
+	}
+	// 保存当前排序列喵~
+	m.sortColumn = col
+	// 保存当前排序方向喵~
+	m.sortOrder = order
+	// 按新排序条件刷新展示行喵~
+	m.applyView()
+	// 通知 TableView 更新列头排序图标喵~
+	m.sortChangedPublisher.Publish()
+	// 返回排序成功喵~
+	return nil
+}
+
+// SortChanged 返回隧道表排序变化事件喵~
+func (m *loliaTunnelModel) SortChanged() *walk.Event {
+	// 返回事件发布器的原生事件喵~
+	return m.sortChangedPublisher.Event()
+}
+
+// SortedColumn 返回隧道表当前排序列索引喵~
+func (m *loliaTunnelModel) SortedColumn() int {
+	// 返回当前排序列，-1 表示未排序喵~
+	return m.sortColumn
+}
+
+// SortOrder 返回隧道表当前排序方向喵~
+func (m *loliaTunnelModel) SortOrder() walk.SortOrder {
+	// 返回当前升序或降序方向喵~
+	return m.sortOrder
 }
 
 // RowCount 返回隧道表的行数喵~
@@ -406,4 +737,169 @@ func loliaNodeSupports(node lolia.Node, tunnelType string) bool {
 	}
 	// 喵~防御：协议列表缺失或不包含目标协议时不可选择喵~
 	return false
+}
+
+// loliaTunnelIsOnline 判断隧道是否处于在线状态喵~
+func loliaTunnelIsOnline(tunnel lolia.TunnelSummary) bool {
+	// 统一转为小写以兼容服务端大小写差异喵~
+	switch strings.ToLower(strings.TrimSpace(tunnel.Status)) {
+	case "active", "online":
+		// 两种状态都视为在线隧道喵~
+		return true
+	default:
+		// 喵~防御：inactive、空值或未知状态均按离线处理喵~
+		return false
+	}
+}
+
+// compareLoliaNodeRows 比较节点表两行的当前排序列值喵~
+func compareLoliaNodeRows(left *loliaNodeRow, right *loliaNodeRow, column int) int {
+	// 按列索引比较对应的节点字段喵~
+	switch column {
+	case 0:
+		// 节点 ID 按数值排序喵~
+		return compareLoliaInts(left.Node.ID, right.Node.ID)
+	case 1:
+		// 节点名称按不区分大小写的文本排序喵~
+		return compareLoliaStrings(left.Node.Name, right.Node.Name)
+	case 2:
+		// 节点状态按中文展示文本排序喵~
+		return compareLoliaStrings(loliaNodeStatusText(left.Node.Status), loliaNodeStatusText(right.Node.Status))
+	case 3:
+		// 地区代码按文本排序喵~
+		return compareLoliaStrings(left.Node.RegionCode, right.Node.RegionCode)
+	case 4:
+		// 支持协议按展示文本排序喵~
+		return compareLoliaStrings(loliaProtocolsText(left.Node.SupportedProtocols), loliaProtocolsText(right.Node.SupportedProtocols))
+	case 5:
+		// 节点带宽按数值排序喵~
+		return compareLoliaInts(left.Node.Bandwidth, right.Node.Bandwidth)
+	case 6:
+		// 负载按浮点数值排序，缺失值放在升序末尾喵~
+		return compareLoliaFloatPointers(left.Node.Load, right.Node.Load)
+	case 7:
+		// 流量倍率按浮点数值排序，缺失值放在升序末尾喵~
+		return compareLoliaFloatPointers(left.Node.TrafficRatio, right.Node.TrafficRatio)
+	case 8:
+		// 是否要求实名按布尔值排序喵~
+		return compareLoliaBools(left.Node.NeedKYC, right.Node.NeedKYC)
+	case 9:
+		// 是否大流量按布尔值排序喵~
+		return compareLoliaBools(left.Node.HighTraffic, right.Node.HighTraffic)
+	case 10:
+		// 备注按文本排序喵~
+		return compareLoliaStrings(left.Node.Remark, right.Node.Remark)
+	case 11:
+		// frps 版本按文本排序喵~
+		return compareLoliaStrings(left.Node.FrpsVersion, right.Node.FrpsVersion)
+	default:
+		// 喵~防御：未知列不改变顺序喵~
+		return 0
+	}
+}
+
+// compareLoliaTunnelRows 比较隧道表两行的当前排序列值喵~
+func compareLoliaTunnelRows(left *loliaTunnelRow, right *loliaTunnelRow, column int) int {
+	// 按列索引比较对应的隧道字段喵~
+	switch column {
+	case 0:
+		// 备注按文本排序喵~
+		return compareLoliaStrings(left.Summary.Remark, right.Summary.Remark)
+	case 1:
+		// 隧道名按文本排序喵~
+		return compareLoliaStrings(left.Summary.Name, right.Summary.Name)
+	case 2:
+		// 类型按文本排序喵~
+		return compareLoliaStrings(left.Summary.Type, right.Summary.Type)
+	case 3:
+		// 状态按中文展示文本排序喵~
+		return compareLoliaStrings(loliaTunnelStatusText(left.Summary.Status), loliaTunnelStatusText(right.Summary.Status))
+	case 4:
+		// 本地目标按 host:port 展示文本排序喵~
+		return compareLoliaStrings(loliaEndpointText(left.Summary.LocalIP, left.Summary.LocalPort), loliaEndpointText(right.Summary.LocalIP, right.Summary.LocalPort))
+	case 5:
+		// 公网入口按域名或节点地址展示文本排序喵~
+		return compareLoliaStrings(loliaTunnelRemoteText(left.Summary), loliaTunnelRemoteText(right.Summary))
+	case 6:
+		// 所属节点按节点名文本排序喵~
+		return compareLoliaStrings(left.Summary.NodeName, right.Summary.NodeName)
+	case 7:
+		// 带宽限制按数值排序喵~
+		return compareLoliaInts(left.Summary.BandwidthLimit, right.Summary.BandwidthLimit)
+	case 8:
+		// 客户端版本按文本排序喵~
+		return compareLoliaStrings(left.Summary.ClientVersion, right.Summary.ClientVersion)
+	default:
+		// 喵~防御：未知列不改变顺序喵~
+		return 0
+	}
+}
+
+// compareLoliaInts 比较两个整数并返回排序结果喵~
+func compareLoliaInts(left int, right int) int {
+	// 左值小于右值时返回 -1 喵~
+	if left < right {
+		// 表示升序时左值应排在前面喵~
+		return -1
+	}
+	// 左值大于右值时返回 1 喵~
+	if left > right {
+		// 表示升序时右值应排在前面喵~
+		return 1
+	}
+	// 相等时返回 0 喵~
+	return 0
+}
+
+// compareLoliaStrings 比较两个展示文本并忽略大小写与两侧空白喵~
+func compareLoliaStrings(left string, right string) int {
+	// 统一清理并转为小写后比较喵~
+	return strings.Compare(strings.ToLower(strings.TrimSpace(left)), strings.ToLower(strings.TrimSpace(right)))
+}
+
+// compareLoliaBools 比较两个布尔值喵~
+func compareLoliaBools(left bool, right bool) int {
+	// 相等时返回 0 喵~
+	if left == right {
+		// 无需调整顺序喵~
+		return 0
+	}
+	// false 排在 true 前面喵~
+	if !left {
+		// 左值为 false 时返回 -1 喵~
+		return -1
+	}
+	// 左值为 true 时返回 1 喵~
+	return 1
+}
+
+// compareLoliaFloatPointers 比较两个可空浮点数并把缺失值放在升序末尾喵~
+func compareLoliaFloatPointers(left *float64, right *float64) int {
+	// 两边都缺失时视为相等喵~
+	if left == nil && right == nil {
+		// 返回相等喵~
+		return 0
+	}
+	// 左值缺失时排在右值后面喵~
+	if left == nil {
+		// 缺失值靠后喵~
+		return 1
+	}
+	// 右值缺失时左值排在前面喵~
+	if right == nil {
+		// 缺失值靠后喵~
+		return -1
+	}
+	// 比较两个浮点数值喵~
+	if *left < *right {
+		// 左值较小时返回 -1 喵~
+		return -1
+	}
+	// 左值较大时返回 1 喵~
+	if *left > *right {
+		// 左值较大喵~
+		return 1
+	}
+	// 数值相等时返回 0 喵~
+	return 0
 }

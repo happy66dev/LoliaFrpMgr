@@ -20,12 +20,12 @@ func (cv *ConfView) upsertLoliaProfile(profile *config.ClientConfig, nodeID int)
 	// 喵~防御：nil 配置不能加入配置列表喵~
 	if profile == nil {
 		// 返回参数错误喵~
-		return nil, false, fmt.Errorf("导入 Lolia 节点失败：配置为空")
+		return nil, false, fmt.Errorf("保存 Lolia 节点配置失败：配置为空")
 	}
 	// 喵~防御：只有带有正确节点来源元数据的配置才允许通过本入口写入喵~
 	if !loliaimport.IsManagedNodeProfile(profile, nodeID) {
 		// 返回来源元数据错误，防止误覆盖普通 frp 配置喵~
-		return nil, false, fmt.Errorf("导入 Lolia 节点 %d 失败：配置缺少正确的节点来源信息", nodeID)
+		return nil, false, fmt.Errorf("保存 Lolia 节点 %d 配置失败：配置缺少正确的节点来源信息", nodeID)
 	}
 	// 生成稳定节点级配置文件名喵~
 	fileName, err := loliaimport.NodeProfileFileName(nodeID)
@@ -55,7 +55,7 @@ func (cv *ConfView) upsertLoliaProfile(profile *config.ClientConfig, nodeID int)
 		// 喵~防御：没有正确来源元数据说明这是用户手工配置，禁止覆盖喵~
 		if existingConf.Data == nil || !loliaimport.IsManagedNodeProfile(existingConf.Data, nodeID) {
 			// 返回冲突错误，保护用户未提交的配置喵~
-			return nil, false, fmt.Errorf("配置文件 %q 已存在但不是由 Lolia 节点 %d 导入，拒绝覆盖", profilePath, nodeID)
+			return nil, false, fmt.Errorf("配置文件 %q 已存在但不是由 Lolia 节点 %d 同步生成，拒绝覆盖", profilePath, nodeID)
 		}
 		// 替换内存配置，同时保留原配置路径与运行状态喵~
 		existingConf.Data = profile
@@ -76,7 +76,7 @@ func (cv *ConfView) upsertLoliaProfile(profile *config.ClientConfig, nodeID int)
 		// 返回冲突错误，保护磁盘上的已有配置喵~
 		return nil, false, fmt.Errorf("配置文件 %q 已存在但不在当前配置列表中，拒绝覆盖", profilePath)
 	} else if !errors.Is(statErr, os.ErrNotExist) {
-		// 喵~防御：无法确认文件是否存在时停止导入喵~
+		// 喵~防御：无法确认文件是否存在时停止同步喵~
 		return nil, false, fmt.Errorf("检查配置文件 %q 失败：%w", profilePath, statErr)
 	}
 	// 用稳定路径创建停止态的 frpmgr 配置对象喵~
@@ -90,9 +90,42 @@ func (cv *ConfView) upsertLoliaProfile(profile *config.ClientConfig, nodeID int)
 	cv.model.Add(newConf)
 	// 喵~防御：列表控件尚未初始化时只更新模型，不调用控件喵~
 	if cv.listView != nil {
-		// 选中刚导入的配置，方便用户在配置页查看喵~
+		// 选中刚同步的配置，方便用户在配置页查看喵~
 		cv.listView.SetCurrentIndex(cv.model.RowCount() - 1)
 	}
 	// 返回新配置和 created=true 喵~
 	return newConf, true, nil
+}
+
+// loliaProfileForNode 按节点 ID 查找本地已有的 Lolia 节点服务配置喵~
+func (cv *ConfView) loliaProfileForNode(nodeID int) (*Conf, bool, error) {
+	// 喵~防御：配置视图或列表模型尚未初始化时不能查找喵~
+	if cv == nil || cv.model == nil {
+		// 返回未初始化错误喵~
+		return nil, false, fmt.Errorf("配置列表尚未初始化")
+	}
+	// 喵~防御：节点 ID 非正数无法生成稳定配置文件名喵~
+	if nodeID <= 0 {
+		// 返回参数错误喵~
+		return nil, false, fmt.Errorf("节点 ID 无效：%d", nodeID)
+	}
+	// 生成节点级稳定配置文件名喵~
+	fileName, err := loliaimport.NodeProfileFileName(nodeID)
+	// 喵~防御：文件名生成失败时不能继续查找喵~
+	if err != nil {
+		// 返回文件名错误喵~
+		return nil, false, err
+	}
+	// 计算与普通 frpmgr 配置一致的完整路径喵~
+	profilePath := PathOfConf(fileName)
+	// 在配置列表中查找同路径的节点配置喵~
+	for _, existingConf := range cv.model.items {
+		// 找到相同路径时返回该配置喵~
+		if existingConf.Path == profilePath {
+			// 返回找到的配置和成功标记喵~
+			return existingConf, true, nil
+		}
+	}
+	// 喵~防御：尚未启动或尚未同步的节点没有配置，返回未找到喵~
+	return nil, false, nil
 }

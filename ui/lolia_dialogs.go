@@ -130,6 +130,10 @@ func (d *loliaCreateTunnelDialog) view() Dialog {
 				ComboBox{
 					// 保存控件引用喵~
 					AssignTo: &d.nodeCombo,
+					// 显示节点名称、地区和协议标题，避免下拉项显示为空白喵~
+					DisplayMember: "Title",
+					// 下拉框内部值使用节点 ID 字符串，供 currentNode 反查快照喵~
+					BindingMember: "Value",
 					// 选中节点后更新详情标签喵~
 					OnCurrentIndexChanged: d.updateNodeDetail,
 					// 为节点选项留出足够宽度喵~
@@ -491,10 +495,10 @@ func (d *loliaCreateTunnelDialog) onConfirm() {
 			// 喵~防御：服务端没有返回名称时使用通用成功文案喵~
 			if strings.TrimSpace(createdName) == "" {
 				// 显示通用创建成功消息喵~
-				showInfoMessage(d.page.Form(), "新建 Lolia 隧道", "隧道已创建。")
+				showInfoMessage(d.page.Form(), "新建 Lolia 隧道", "隧道已创建。\n\n请到“隧道”页选中它，再点击“启动所选”来启动。")
 			} else {
 				// 显示带隧道名的创建成功消息喵~
-				showInfoMessage(d.page.Form(), "新建 Lolia 隧道", fmt.Sprintf("隧道 %s 已创建。", createdName))
+				showInfoMessage(d.page.Form(), "新建 Lolia 隧道", fmt.Sprintf("隧道 %s 已创建。\n\n请到“隧道”页选中它，再点击“启动所选”来启动。", createdName))
 			}
 			// 刷新账号与列表喵~
 			d.page.refreshAll()
@@ -520,6 +524,269 @@ func parseLoliaPort(text string) (int, bool) {
 	}
 	// 返回有效端口喵~
 	return port, true
+}
+
+// loliaEditTunnelDialog 保存编辑隧道对话框的控件与原始摘要喵~
+type loliaEditTunnelDialog struct {
+	// page 是打开对话框的 Lolia 页面喵~
+	page *LoliaPage
+	// dlg 是原生 walk 对话框喵~
+	dlg *walk.Dialog
+	// tunnel 是打开对话框时选中的隧道摘要喵~
+	tunnel lolia.TunnelSummary
+	// localIPEdit 输入新的本地 IP 地址喵~
+	localIPEdit *walk.LineEdit
+	// localPortEdit 输入新的本地端口喵~
+	localPortEdit *walk.LineEdit
+	// domainEdit 输入 HTTP/HTTPS 的自定义域名喵~
+	domainEdit *walk.LineEdit
+	// remarkEdit 输入新的备注喵~
+	remarkEdit *walk.LineEdit
+	// submitting 标记是否已有更新请求进行中喵~
+	submitting bool
+	// closed 标记对话框已关闭，异步回调不得再访问控件喵~
+	closed bool
+}
+
+// openEditTunnelDialog 打开编辑 Lolia 隧道的原生对话框喵~
+func (lp *LoliaPage) openEditTunnelDialog(tunnel lolia.TunnelSummary) {
+	// 喵~防御：已有操作进行中时不打开会修改服务端数据的对话框喵~
+	if lp.busy {
+		// 直接返回喵~
+		return
+	}
+	// 喵~防御：空隧道名不能作为编辑接口的路径参数喵~
+	if strings.TrimSpace(tunnel.Name) == "" {
+		// 提示用户刷新列表喵~
+		showWarningMessage(lp.Form(), "编辑 Lolia 隧道", "隧道名称为空，请刷新列表后重试。")
+		// 返回喵~
+		return
+	}
+	// 创建对话框状态对象喵~
+	dialogState := &loliaEditTunnelDialog{page: lp, tunnel: tunnel}
+	// 构造原生对话框声明喵~
+	dialogWidget := dialogState.view()
+	// 设置与原 frpmgr 对话框相近的最小尺寸喵~
+	dialogWidget.MinSize = Size{Width: 640, Height: 390}
+	// 创建原生窗口喵~
+	if err := dialogWidget.Create(lp.Form()); err != nil {
+		// 显示创建对话框失败原因喵~
+		showError(err, lp.Form())
+		// 返回喵~
+		return
+	}
+	// 监听关闭事件，阻止异步回调访问已销毁控件喵~
+	dialogState.dlg.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
+		// 标记对话框已关闭喵~
+		dialogState.closed = true
+	})
+	// 以模态方式运行，保持与 frpmgr 原生对话框一致交互喵~
+	dialogState.dlg.Run()
+}
+
+// view 返回编辑隧道对话框的声明式布局喵~
+func (d *loliaEditTunnelDialog) view() Dialog {
+	// 统一隧道类型为小写，用于判断是否需要自定义域名喵~
+	tunnelType := strings.ToLower(strings.TrimSpace(d.tunnel.Type))
+	// HTTP/HTTPS 隧道才允许编辑自定义域名喵~
+	usesCustomDomain := tunnelType == "http" || tunnelType == "https"
+	// 默认把本地端口显示为空，避免非法值被误当成有效输入喵~
+	localPortText := ""
+	// 喵~防御：只有合法本地端口才预填到输入框喵~
+	if d.tunnel.LocalPort >= 1 && d.tunnel.LocalPort <= 65535 {
+		// 把本地端口转换为十进制文本喵~
+		localPortText = strconv.Itoa(d.tunnel.LocalPort)
+	}
+	// 默认远程端口显示为破折号喵~
+	remotePortText := "—"
+	// 只有正数远程端口才显示数字喵~
+	if d.tunnel.RemotePort > 0 {
+		// 把远程端口转换为十进制文本喵~
+		remotePortText = strconv.Itoa(d.tunnel.RemotePort)
+	}
+	// 默认节点文本使用节点名或破折号喵~
+	nodeText := displayOrDash(d.tunnel.NodeName)
+	// 节点 ID 有效时补充显示 ID，方便用户确认编辑对象喵~
+	if d.tunnel.NodeID > 0 {
+		// 节点名为空时只显示 ID，否则显示名称和 ID 喵~
+		if strings.TrimSpace(d.tunnel.NodeName) == "" {
+			// 仅显示节点 ID 喵~
+			nodeText = fmt.Sprintf("ID %d", d.tunnel.NodeID)
+		} else {
+			// 显示节点名和 ID 喵~
+			nodeText = fmt.Sprintf("%s（ID %d）", nodeText, d.tunnel.NodeID)
+		}
+	}
+	// 使用 frpmgr 现有 NewBasicDialog 提供的原生按钮、图标和字体喵~
+	return NewBasicDialog(&d.dlg, "编辑 Lolia 隧道", loadIcon(res.IconEdit, 32), DataBinder{}, d.onConfirm,
+		// 表单主体使用两列 Grid，和普通客户端编辑对话框一致喵~
+		Composite{
+			// 两列分别放标签和输入控件喵~
+			Layout: Grid{Columns: 2},
+			// 声明只读信息和可编辑字段喵~
+			Children: []Widget{
+				// 隧道名标签喵~
+				Label{Text: "隧道名:"},
+				// 隧道名由 Lolia API 限制为不可编辑，只读展示喵~
+				Label{Text: displayOrDash(d.tunnel.Name)},
+				// 类型标签喵~
+				Label{Text: "类型:"},
+				// 类型由 Lolia API 限制为不可编辑，只读展示喵~
+				Label{Text: displayOrDash(strings.ToUpper(d.tunnel.Type))},
+				// 节点标签喵~
+				Label{Text: "节点:"},
+				// 节点由 Lolia API 限制为不可编辑，只读展示喵~
+				Label{Text: nodeText},
+				// 远程端口标签喵~
+				Label{Text: "远程端口:"},
+				// 远程端口由 Lolia API 限制为不可编辑，只读展示喵~
+				Label{Text: remotePortText},
+				// 本地 IP 标签喵~
+				Label{Text: "本地 IP:"},
+				// 本地 IP 可以编辑，提交前会再次校验合法性喵~
+				LineEdit{AssignTo: &d.localIPEdit, Text: d.tunnel.LocalIP},
+				// 本地端口标签喵~
+				Label{Text: "本地端口:"},
+				// 本地端口可以编辑，提交前会再次校验范围喵~
+				LineEdit{AssignTo: &d.localPortEdit, Text: localPortText},
+				// 自定义域名标签喵~
+				Label{Text: "自定义域名:"},
+				// 只有 HTTP/HTTPS 隧道允许编辑自定义域名喵~
+				LineEdit{AssignTo: &d.domainEdit, Text: d.tunnel.CustomDomain, Enabled: usesCustomDomain},
+				// 备注标签喵~
+				Label{Text: "备注:"},
+				// 备注可以编辑，非 nil 空字符串可用于清空备注喵~
+				LineEdit{AssignTo: &d.remarkEdit, Text: d.tunnel.Remark},
+				// 可编辑字段说明横跨两列喵~
+				Label{Text: "可编辑本地 IP、本地端口、自定义域名和备注；类型、节点和远程端口由 Lolia API 限制，不能在此修改。", ColumnSpan: 2},
+				// 在线隧道修改关键字段后的下线提醒横跨两列喵~
+				Label{Text: "若修改本地 IP、本地端口或自定义域名且隧道在线，服务端会将其置为 inactive，需要重新连接客户端使配置生效。", ColumnSpan: 2},
+			},
+		},
+	)
+}
+
+// onConfirm 在用户点击编辑对话框“确定”时校验并更新隧道喵~
+func (d *loliaEditTunnelDialog) onConfirm() {
+	// 喵~防御：已有请求进行中或对话框已关闭时不重复提交喵~
+	if d.submitting || d.closed {
+		// 直接返回喵~
+		return
+	}
+	// 清理本地 IP 两侧空白喵~
+	localIP := strings.TrimSpace(d.localIPEdit.Text())
+	// 喵~防御：Lolia 编辑接口要求合法 IP 地址喵~
+	if net.ParseIP(localIP) == nil {
+		// 显示 IP 格式错误喵~
+		showErrorMessage(d.dlg, "编辑 Lolia 隧道", "本地 IP 必须是合法的 IPv4 或 IPv6 地址。")
+		// 返回等待用户修正喵~
+		return
+	}
+	// 解析本地端口喵~
+	localPort, ok := parseLoliaPort(d.localPortEdit.Text())
+	// 喵~防御：本地端口为空、非数字或越界时不能更新隧道喵~
+	if !ok {
+		// 显示本地端口错误喵~
+		showErrorMessage(d.dlg, "编辑 Lolia 隧道", "本地端口必须是 1 到 65535 之间的整数。")
+		// 返回等待用户修正喵~
+		return
+	}
+	// 判断当前隧道是否需要自定义域名喵~
+	tunnelType := strings.ToLower(strings.TrimSpace(d.tunnel.Type))
+	// HTTP/HTTPS 隧道必须保留自定义域名喵~
+	usesCustomDomain := tunnelType == "http" || tunnelType == "https"
+	// 默认不发送自定义域名字段喵~
+	customDomain := ""
+	// 只有 HTTP/HTTPS 隧道才校验并提交自定义域名喵~
+	if usesCustomDomain {
+		// 清理自定义域名两侧空白喵~
+		customDomain = strings.TrimSpace(d.domainEdit.Text())
+		// 喵~防御：HTTP/HTTPS 隧道缺少域名时无法更新喵~
+		if customDomain == "" {
+			// 显示域名必填错误喵~
+			showErrorMessage(d.dlg, "编辑 Lolia 隧道", "HTTP/HTTPS 隧道必须填写自定义域名。")
+			// 返回等待用户修正喵~
+			return
+		}
+		// 喵~防御：域名长度超过接口限制时提前拒绝喵~
+		if utf8.RuneCountInString(customDomain) > 256 {
+			// 显示域名长度错误喵~
+			showErrorMessage(d.dlg, "编辑 Lolia 隧道", "自定义域名最长 256 个字符。")
+			// 返回等待用户修正喵~
+			return
+		}
+	}
+	// 清理备注两侧空白喵~
+	remark := strings.TrimSpace(d.remarkEdit.Text())
+	// 喵~防御：备注长度超过接口限制时提前拒绝喵~
+	if utf8.RuneCountInString(remark) > 500 {
+		// 显示备注长度错误喵~
+		showErrorMessage(d.dlg, "编辑 Lolia 隧道", "备注最长 500 个字符。")
+		// 返回等待用户修正喵~
+		return
+	}
+	// 标记已提交，阻止重复点击喵~
+	d.submitting = true
+	// 在主页面状态栏提示更新进度喵~
+	d.page.setStatus("正在更新 Lolia 隧道...")
+	// 构造更新请求，本地 IP、端口和备注始终提交喵~
+	request := lolia.UpdateTunnelRequest{
+		// 使用已验证的本地 IP 喵~
+		LocalIP: &localIP,
+		// 使用已验证的本地端口喵~
+		LocalPort: &localPort,
+		// 提交备注，空字符串表示清空备注喵~
+		Remark: &remark,
+	}
+	// 只有 HTTP/HTTPS 隧道才提交自定义域名，TCP/UDP 不发送该字段喵~
+	if usesCustomDomain {
+		// 使用已验证的自定义域名喵~
+		request.CustomDomain = &customDomain
+	}
+	// 在后台调用编辑接口喵~
+	go func() {
+		// 发送更新请求，避免阻塞原生对话框线程喵~
+		_, message, err := d.page.client.UpdateTunnel(d.page.ctx, d.tunnel.Name, request)
+		// 回到 UI 线程更新对话框和主页面喵~
+		d.page.uiUpdate(func() {
+			// 清除提交标记，允许失败后修改重试喵~
+			d.submitting = false
+			// 喵~防御：用户已关闭对话框时不再访问已销毁控件，只在成功后刷新列表喵~
+			if d.closed {
+				// 喵~防御：请求可能已在服务端成功，刷新列表让用户看到结果喵~
+				if err == nil {
+					// 刷新账号与列表喵~
+					d.page.refreshAll()
+				}
+				// 返回喵~
+				return
+			}
+			// 喵~防御：更新失败时保留表单内容并显示可读错误喵~
+			if err != nil {
+				// 在主页面状态栏同步记录失败喵~
+				d.page.setStatus("更新 Lolia 隧道失败：" + loliaFriendlyError(err))
+				// 在对话框上显示错误喵~
+				showErrorMessage(d.dlg, "编辑 Lolia 隧道", loliaFriendlyError(err))
+				// 返回等待用户修改喵~
+				return
+			}
+			// 关闭对话框喵~
+			d.dlg.Accept()
+			// 默认使用通用成功文案喵~
+			successMessage := "隧道已更新。"
+			// 喵~防御：服务端提示为空时保留通用成功文案喵~
+			if strings.TrimSpace(message) != "" {
+				// 使用服务端返回的更新说明喵~
+				successMessage = "隧道已更新：" + strings.TrimSpace(message)
+			}
+			// 提醒用户重新同步本地配置，使本地 frpc 配置与服务端同步喵~
+			successMessage += "\n\n若该节点的本地服务已启动，请重新选中该隧道并点击“启动所选”，使本地配置与服务端同步。"
+			// 显示更新成功消息喵~
+			showInfoMessage(d.page.Form(), "编辑 Lolia 隧道", successMessage)
+			// 刷新账号与列表喵~
+			d.page.refreshAll()
+		})
+	}()
 }
 
 // startOAuthLogin 打开 OAuth2 设备登录参数对话框喵~

@@ -157,6 +157,18 @@ type CreateTunnelRequest struct {
 	Remark string `json:"remark,omitempty"`
 }
 
+// UpdateTunnelRequest 是编辑隧道的可选字段请求体，nil 表示不修改喵~
+type UpdateTunnelRequest struct {
+	// LocalIP 是新的本地 IP，nil 表示保持原值喵~
+	LocalIP *string `json:"local_ip,omitempty"`
+	// LocalPort 是新的本地端口，nil 表示保持原值喵~
+	LocalPort *int `json:"local_port,omitempty"`
+	// CustomDomain 是新的自定义域名，nil 表示保持原值喵~
+	CustomDomain *string `json:"custom_domain,omitempty"`
+	// Remark 是新的备注，nil 表示保持原值，非 nil 空字符串表示清空喵~
+	Remark *string `json:"remark,omitempty"`
+}
+
 // TunnelPage 是 GET /user/tunnel 的分页响应喵~
 type TunnelPage struct {
 	// Page 是当前页码喵~

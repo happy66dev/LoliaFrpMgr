@@ -361,6 +361,211 @@ func TestCreateTunnelValidation(t *testing.T) {
 	}
 }
 
+// TestUpdateTunnelRequestBodyAndResponse 验证编辑隧道的 PUT、字段、路径转义和服务端提示喵~
+func TestUpdateTunnelRequestBodyAndResponse(t *testing.T) {
+	// captured 接收编辑请求快照喵~
+	captured := make(chan observedRequest, 1)
+	// 创建返回更新后详情和下线提示的本地服务器喵~
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		// 保存请求快照喵~
+		captured <- observeRequest(r)
+		// 返回更新后的隧道详情和顶层 msg 提示喵~
+		writeTestResponse(w, http.StatusOK, `{"code":200,"msg":"更新成功，隧道已下线，请重新连接客户端使配置生效","data":{"id":5,"name":"demo","type":"tcp","status":"inactive","local_ip":"127.0.0.1","local_port":2222,"custom_domain":"","remark":"新备注","config":{"auto_tls":false,"http_redirect":false,"protocol":"kcp","proxy_protocol_version":"v2"}}}`)
+	})
+	// 准备带两侧空白的本地 IP、端口和备注，验证规范化喵~
+	localIP := " 127.0.0.1 "
+	// 准备新的本地端口喵~
+	localPort := 2222
+	// 准备新的备注喵~
+	remark := " 新备注 "
+	// 调用编辑接口并验证隧道名路径转义喵~
+	updated, message, err := client.UpdateTunnel(context.Background(), "a/b c", UpdateTunnelRequest{
+		// 提供新的本地 IP 喵~
+		LocalIP: &localIP,
+		// 提供新的本地端口喵~
+		LocalPort: &localPort,
+		// 提供新的备注喵~
+		Remark: &remark,
+	})
+	// 喵~防御：合法编辑请求不应返回错误喵~
+	if err != nil {
+		// 报告意外错误喵~
+		t.Fatalf("UpdateTunnel() error = %v", err)
+	}
+	// 读取捕获的请求喵~
+	request := <-captured
+	// 验证 PUT、转义后的隧道名路径和 JSON Content-Type 喵~
+	if request.method != http.MethodPut || request.requestURI != "/user/tunnel/a%2Fb%20c" || request.contentType != "application/json" {
+		// 报告编辑请求形状不符喵~
+		t.Fatalf("unexpected update request: %+v", request)
+	}
+	// 解析请求体为 map 以检查字段名和省略规则喵~
+	var body map[string]any
+	// 喵~防御：请求体必须是合法 JSON 喵~
+	if err := json.Unmarshal([]byte(request.body), &body); err != nil {
+		// 报告 JSON 解码错误喵~
+		t.Fatalf("unmarshal update body: %v", err)
+	}
+	// 验证本地 IP、端口和备注都被清理后发送喵~
+	if body["local_ip"] != "127.0.0.1" || body["local_port"] != float64(2222) || body["remark"] != "新备注" {
+		// 报告编辑请求字段不符喵~
+		t.Fatalf("unexpected update body: %v", body)
+	}
+	// 验证未提供的 custom_domain 不发送喵~
+	if _, exists := body["custom_domain"]; exists {
+		// 报告 nil 字段被错误发送喵~
+		t.Fatalf("nil custom_domain should be omitted: %v", body)
+	}
+	// 验证顶层 msg 作为服务端提示返回喵~
+	if message != "更新成功，隧道已下线，请重新连接客户端使配置生效" {
+		// 报告服务端提示不符喵~
+		t.Fatalf("message = %q", message)
+	}
+	// 验证更新后的详情字段和高级配置喵~
+	if updated.Name != "demo" || updated.LocalPort != 2222 || updated.Status != "inactive" || updated.Config.Protocol != "kcp" {
+		// 报告更新结果映射不符喵~
+		t.Fatalf("unexpected updated tunnel: %+v", updated)
+	}
+}
+
+// TestUpdateTunnelClearsRemarkAndOmitsNilFields 验证非 nil 空备注会清空且其他 nil 字段被省略喵~
+func TestUpdateTunnelClearsRemarkAndOmitsNilFields(t *testing.T) {
+	// captured 接收编辑请求快照喵~
+	captured := make(chan observedRequest, 1)
+	// 创建只返回最小成功数据的本地服务器喵~
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		// 保存请求快照喵~
+		captured <- observeRequest(r)
+		// 返回编辑后的最小隧道数据喵~
+		writeTestResponse(w, http.StatusOK, `{"code":200,"msg":"没有字段变更","data":{"name":"demo"}}`)
+	})
+	// 非 nil 的空字符串表示明确清空备注喵~
+	emptyRemark := ""
+	// 只提交备注字段喵~
+	updated, message, err := client.UpdateTunnel(context.Background(), "demo", UpdateTunnelRequest{Remark: &emptyRemark})
+	// 喵~防御：清空备注应是合法编辑请求喵~
+	if err != nil {
+		// 报告意外错误喵~
+		t.Fatalf("UpdateTunnel() error = %v", err)
+	}
+	// 读取捕获的请求喵~
+	request := <-captured
+	// 解析请求体为 map 喵~
+	var body map[string]any
+	// 喵~防御：请求体必须是合法 JSON 喵~
+	if err := json.Unmarshal([]byte(request.body), &body); err != nil {
+		// 报告 JSON 解码错误喵~
+		t.Fatalf("unmarshal update body: %v", err)
+	}
+	// 验证只有 remark 被发送且值为空字符串喵~
+	if len(body) != 1 || body["remark"] != "" {
+		// 报告空备注或省略规则不符喵~
+		t.Fatalf("unexpected clear remark body: %v", body)
+	}
+	// 验证更新结果和服务端提示喵~
+	if updated.Name != "demo" || message != "没有字段变更" {
+		// 报告最小响应解析异常喵~
+		t.Fatalf("UpdateTunnel() = (%+v, %q), want demo and no-change message", updated, message)
+	}
+}
+
+// TestUpdateTunnelValidation 验证非法编辑请求在本地被拒绝且不发送请求喵~
+func TestUpdateTunnelValidation(t *testing.T) {
+	// cases 覆盖空名称、无字段、非法 IP、端口边界和超长文本喵~
+	cases := []struct {
+		// name 是子测试名称喵~
+		name string
+		// tunnelName 是待编辑隧道名喵~
+		tunnelName string
+		// request 是待校验的编辑请求喵~
+		request UpdateTunnelRequest
+	}{
+		// 空隧道名不能用于编辑喵~
+		{name: "empty_name", tunnelName: " ", request: UpdateTunnelRequest{Remark: updateTestStringPointer("x")}},
+		// 所有字段都为 nil 时应拒绝喵~
+		{name: "no_fields", tunnelName: "demo"},
+		// 非法 IP 应拒绝喵~
+		{name: "bad_ip", tunnelName: "demo", request: UpdateTunnelRequest{LocalIP: updateTestStringPointer("not-an-ip")}},
+		// 空 IP 应拒绝喵~
+		{name: "empty_ip", tunnelName: "demo", request: UpdateTunnelRequest{LocalIP: updateTestStringPointer("   ")}},
+		// 零端口应拒绝喵~
+		{name: "zero_port", tunnelName: "demo", request: UpdateTunnelRequest{LocalPort: updateTestIntPointer(0)}},
+		// 超过 65535 的端口应拒绝喵~
+		{name: "large_port", tunnelName: "demo", request: UpdateTunnelRequest{LocalPort: updateTestIntPointer(65536)}},
+		// 空自定义域名应拒绝喵~
+		{name: "empty_domain", tunnelName: "demo", request: UpdateTunnelRequest{CustomDomain: updateTestStringPointer("   ")}},
+		// 超过 256 个字符的域名应拒绝喵~
+		{name: "long_domain", tunnelName: "demo", request: UpdateTunnelRequest{CustomDomain: updateTestStringPointer(strings.Repeat("a", 257))}},
+		// 超过 500 个字符的备注应拒绝喵~
+		{name: "long_remark", tunnelName: "demo", request: UpdateTunnelRequest{Remark: updateTestStringPointer(strings.Repeat("b", 501))}},
+	}
+	// 逐个非法请求运行子测试喵~
+	for _, tc := range cases {
+		// 固定循环变量以避免闭包问题喵~
+		tc := tc
+		// 运行当前校验测试喵~
+		t.Run(tc.name, func(t *testing.T) {
+			// hit 记录是否意外发送了请求喵~
+			hit := make(chan struct{}, 1)
+			// 创建命中即记录请求的本地服务器喵~
+			client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				// 标记发生了请求喵~
+				hit <- struct{}{}
+				// 返回成功响应以防万一喵~
+				writeTestResponse(w, http.StatusOK, `{"code":200,"data":{"name":"unexpected"}}`)
+			})
+			// 调用编辑接口喵~
+			_, _, err := client.UpdateTunnel(context.Background(), tc.tunnelName, tc.request)
+			// apiErr 用于检查错误类别喵~
+			var apiErr *APIError
+			// 喵~防御：参数错误必须是 InvalidInput 类 APIError 喵~
+			if !errors.As(err, &apiErr) || apiErr.Kind != ErrorKindInvalidInput {
+				// 报告参数错误类别不符喵~
+				t.Fatalf("error = %v, kind=%v", err, apiErr)
+			}
+			// 确认没有向服务器发送请求喵~
+			select {
+			// 收到 hit 说明本地校验没有生效喵~
+			case <-hit:
+				// 报告请求被错误发送喵~
+				t.Fatal("invalid update request was sent")
+			// 没有请求符合预期喵~
+			default:
+			}
+		})
+	}
+}
+
+// TestUpdateTunnelRejectsNullData 验证编辑成功 envelope 缺少 data 时不会报告成功喵~
+func TestUpdateTunnelRejectsNullData(t *testing.T) {
+	// 创建返回 data=null 的本地服务器喵~
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		// 写入缺少必需 data 的成功 envelope 喵~
+		writeTestResponse(w, http.StatusOK, `{"code":200,"msg":"更新成功","data":null}`)
+	})
+	// 准备一个合法备注更新请求喵~
+	remark := "新备注"
+	// 调用编辑接口喵~
+	_, _, err := client.UpdateTunnel(context.Background(), "demo", UpdateTunnelRequest{Remark: &remark})
+	// 喵~防御：缺少 data 时应返回解析或空数据错误喵~
+	if err == nil {
+		// 报告缺失 data 被错误接受喵~
+		t.Fatal("UpdateTunnel() error = nil, want decode or empty data error")
+	}
+}
+
+// updateTestStringPointer 返回编辑请求测试用字符串指针喵~
+func updateTestStringPointer(value string) *string {
+	// 返回局部变量地址供可选字段测试使用喵~
+	return &value
+}
+
+// updateTestIntPointer 返回编辑请求测试用整数指针喵~
+func updateTestIntPointer(value int) *int {
+	// 返回局部变量地址供可选端口测试使用喵~
+	return &value
+}
+
 // TestDeleteTunnelMessage 验证 DELETE 请求及 data.message 返回，同时验证 null data 可安全处理喵~
 func TestDeleteTunnelMessage(t *testing.T) {
 	// captured 接收删除请求快照喵~

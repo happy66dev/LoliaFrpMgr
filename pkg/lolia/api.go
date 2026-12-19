@@ -9,6 +9,8 @@ import (
 	"encoding/base64"
 	// encoding/json 用于解码业务 data 和创建响应喵~
 	"encoding/json"
+	// net 用于验证编辑隧道时的本地 IP 地址喵~
+	"net"
 	// net/http 用于声明请求方法喵~
 	"net/http"
 	// net/url 用于安全编码查询参数和路径参数喵~
@@ -17,6 +19,8 @@ import (
 	"strconv"
 	// strings 用于清理输入和校验空值喵~
 	"strings"
+	// unicode/utf8 用于按字符数验证域名和备注长度喵~
+	"unicode/utf8"
 )
 
 // 定义自动分页使用的每页数量和最大安全页数喵~
@@ -341,6 +345,118 @@ func (c *Client) CreateTunnel(ctx context.Context, req CreateTunnelRequest) (*Tu
 	created.TunnelToken = tokenWire.Token
 	// 返回创建后的隧道详情喵~
 	return &created, nil
+}
+
+// normalizeUpdateTunnelRequest 清理并校验编辑隧道请求，返回可发送的副本喵~
+func normalizeUpdateTunnelRequest(req UpdateTunnelRequest) (UpdateTunnelRequest, *APIError) {
+	// normalized 只保存调用方明确提供的字段喵~
+	normalized := UpdateTunnelRequest{}
+	// provided 标记调用方是否至少提供一个可更新字段喵~
+	provided := false
+	// 喵~防御：本地 IP 为 nil 时保持原值，非 nil 时必须为合法 IP 喵~
+	if req.LocalIP != nil {
+		// 标记本次请求至少包含一个可更新字段喵~
+		provided = true
+		// 清理本地 IP 两侧空白喵~
+		localIP := strings.TrimSpace(*req.LocalIP)
+		// 喵~防御：空地址或非法 IP 不能发送给编辑接口喵~
+		if localIP == "" || net.ParseIP(localIP) == nil {
+			// 返回参数错误喵~
+			return UpdateTunnelRequest{}, invalidInputError("local_ip must be a valid IPv4 or IPv6 address")
+		}
+		// 保存清理后的本地 IP 指针喵~
+		normalized.LocalIP = &localIP
+	}
+	// 喵~防御：本地端口为 nil 时保持原值，非 nil 时必须在合法范围内喵~
+	if req.LocalPort != nil {
+		// 标记本次请求至少包含一个可更新字段喵~
+		provided = true
+		// 复制端口值，避免调用方后续修改指针内容喵~
+		localPort := *req.LocalPort
+		// 喵~防御：端口必须位于 1 到 65535 之间喵~
+		if localPort < 1 || localPort > 65535 {
+			// 返回参数错误喵~
+			return UpdateTunnelRequest{}, invalidInputError("local_port must be between 1 and 65535")
+		}
+		// 保存本地端口副本指针喵~
+		normalized.LocalPort = &localPort
+	}
+	// 喵~防御：自定义域名为 nil 时保持原值，非 nil 时必须非空且不超过长度限制喵~
+	if req.CustomDomain != nil {
+		// 标记本次请求至少包含一个可更新字段喵~
+		provided = true
+		// 清理域名两侧空白喵~
+		customDomain := strings.TrimSpace(*req.CustomDomain)
+		// 喵~防御：HTTP/HTTPS 自定义域名不能通过编辑接口清空喵~
+		if customDomain == "" {
+			// 返回参数错误喵~
+			return UpdateTunnelRequest{}, invalidInputError("custom_domain cannot be empty")
+		}
+		// 喵~防御：域名长度超过接口限制时提前拒绝喵~
+		if utf8.RuneCountInString(customDomain) > 256 {
+			// 返回参数错误喵~
+			return UpdateTunnelRequest{}, invalidInputError("custom_domain must be at most 256 characters")
+		}
+		// 保存清理后的自定义域名指针喵~
+		normalized.CustomDomain = &customDomain
+	}
+	// 喵~防御：备注为 nil 时保持原值，非 nil 时空字符串可用于清空备注喵~
+	if req.Remark != nil {
+		// 标记本次请求至少包含一个可更新字段喵~
+		provided = true
+		// 清理备注两侧空白喵~
+		remark := strings.TrimSpace(*req.Remark)
+		// 喵~防御：备注长度超过接口限制时提前拒绝喵~
+		if utf8.RuneCountInString(remark) > 500 {
+			// 返回参数错误喵~
+			return UpdateTunnelRequest{}, invalidInputError("remark must be at most 500 characters")
+		}
+		// 保存清理后的备注指针喵~
+		normalized.Remark = &remark
+	}
+	// 喵~防御：至少提供一个字段，避免发送无意义的空更新请求喵~
+	if !provided {
+		// 返回参数错误喵~
+		return UpdateTunnelRequest{}, invalidInputError("at least one updatable field is required")
+	}
+	// 返回规范化后的更新请求喵~
+	return normalized, nil
+}
+
+// UpdateTunnel 编辑指定隧道并返回更新后的详情与服务端提示喵~
+func (c *Client) UpdateTunnel(ctx context.Context, name string, req UpdateTunnelRequest) (*TunnelDetail, string, error) {
+	// 清理隧道名称两侧空白喵~
+	name = strings.TrimSpace(name)
+	// 喵~防御：空隧道名称不能用于编辑喵~
+	if name == "" {
+		// 返回参数错误喵~
+		return nil, "", invalidInputError("tunnel name is required")
+	}
+	// 清理并校验编辑请求喵~
+	normalized, validationErr := normalizeUpdateTunnelRequest(req)
+	// 喵~防御：参数错误时不发送请求喵~
+	if validationErr != nil {
+		// 返回参数错误喵~
+		return nil, "", validationErr
+	}
+	// 对单个路径段做转义，防止斜杠和问号注入喵~
+	path := "/user/tunnel/" + url.PathEscape(name)
+	// 发起 PUT /user/tunnel/{name} 请求喵~
+	env, err := c.doAPI(ctx, http.MethodPut, path, nil, normalized)
+	// 喵~防御：请求失败直接返回错误喵~
+	if err != nil {
+		// 返回错误喵~
+		return nil, "", err
+	}
+	// 解码编辑接口返回的隧道详情喵~
+	updated, err := decodeRequired[TunnelDetail](env)
+	// 喵~防御：响应缺少 data 或 JSON 不合法时不能报告成功喵~
+	if err != nil {
+		// 返回解码错误喵~
+		return nil, "", err
+	}
+	// 返回更新后的详情、服务端提示和成功状态喵~
+	return &updated, envelopeMessage(env), nil
 }
 
 // DeleteTunnel 删除指定隧道并返回 data.message 喵~

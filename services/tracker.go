@@ -1,7 +1,11 @@
 package services
 
 import (
+	// fmt 用于给服务通知错误补充调用阶段喵~
+	"fmt"
+	// sync 用于保护全局服务跟踪表喵~
 	"sync"
+	// sync/atomic 用于服务跟踪状态的原子切换喵~
 	"sync/atomic"
 
 	"golang.org/x/sys/windows"
@@ -54,7 +58,8 @@ func trackExistingConfigs(paths func() []string, cb ConfigStateCallback) error {
 func WatchConfigServices(paths func() []string, cb ConfigStateCallback) (func() error, error) {
 	m, err := serviceManager()
 	if err != nil {
-		return nil, err
+		// 喵~防御：连接 SCM 失败时补充阶段，便于区分权限与服务订阅问题喵~
+		return nil, fmt.Errorf("连接 Windows 服务管理器失败: %w", err)
 	}
 	var subscription uintptr
 	err = windows.SubscribeServiceChangeNotifications(m.Handle, windows.SC_EVENT_DATABASE_CHANGE,
@@ -65,7 +70,8 @@ func WatchConfigServices(paths func() []string, cb ConfigStateCallback) (func() 
 	if err == nil {
 		if err = trackExistingConfigs(paths, cb); err != nil {
 			windows.UnsubscribeServiceChangeNotifications(subscription)
-			return nil, err
+			// 喵~防御：跟踪已有服务失败时保留原始错误并补充阶段喵~
+			return nil, fmt.Errorf("跟踪已有服务失败: %w", err)
 		}
 		return func() error {
 			err := windows.UnsubscribeServiceChangeNotifications(subscription)
@@ -77,7 +83,8 @@ func WatchConfigServices(paths func() []string, cb ConfigStateCallback) (func() 
 			return err
 		}, nil
 	}
-	return nil, err
+	// 喵~防御：订阅 SCM 变更通知失败时补充阶段，便于定位权限来源喵~
+	return nil, fmt.Errorf("订阅 Windows 服务变更通知失败: %w", err)
 }
 
 func trackService(service *mgr.Service, path string, cb ConfigStateCallback) {

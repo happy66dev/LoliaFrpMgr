@@ -69,7 +69,7 @@ remotePort = 6000
 		// 报告构建错误喵~
 		t.Fatalf("BuildNodeProfile 返回错误：%v", err)
 	}
-	// 使用与导入时一致的节点级文件名喵~
+	// 使用与同步时一致的节点级文件名喵~
 	conf := NewConf(PathOfConf("lolia-node-7.conf"), profile)
 	// 走普通 Conf.Save 路径，验证受管配置分支喵~
 	if err = conf.Save(); err != nil {

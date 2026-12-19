@@ -169,34 +169,92 @@ func (pv *PanelView) ToggleService() {
 	}
 }
 
-// StartService creates a daemon service of the given config, then starts it
-func (pv *PanelView) StartService(conf *Conf) error {
-	// Verify the config file
+// prepareStartService 校验配置、准备日志目录并切到启动中状态，返回启动前状态喵~
+// 调用方必须位于 UI 线程，因为它会更新配置列表和详情面板的状态喵~
+func (pv *PanelView) prepareStartService(conf *Conf) (consts.ConfigState, error) {
+	// 记录启动前状态，失败时需要恢复喵~
+	oldState := conf.State
+	// 验证配置文件能被原版 frpc 解析喵~
 	if err := services.VerifyClientConfig(conf.Path); err != nil {
-		return err
+		// 返回验证错误喵~
+		return oldState, err
 	}
-	// Ensure log directory is valid
+	// 确保日志目录存在，避免服务启动后无法写日志喵~
 	if logFile := conf.Data.LogFile; logFile != "" && logFile != "console" {
+		// 递归创建日志目录喵~
 		if err := os.MkdirAll(filepath.Dir(logFile), os.ModePerm); err != nil {
-			return err
+			// 返回目录创建错误喵~
+			return oldState, err
 		}
 	}
-	oldState := conf.State
+	// 把配置状态切到启动中喵~
 	setConfState(conf, consts.ConfigStateStarting)
+	// 把详情面板状态切到启动中喵~
 	pv.setState(consts.ConfigStateStarting)
+	// 返回启动前状态喵~
+	return oldState, nil
+}
+
+// restoreStartFailure 在服务启动失败时恢复配置与详情面板状态喵~
+func (pv *PanelView) restoreStartFailure(conf *Conf, oldState consts.ConfigState) {
+	// 喵~防御：只有仍处于启动中才恢复，避免覆盖并发的状态变化喵~
+	if conf.State != consts.ConfigStateStarting {
+		// 直接返回喵~
+		return
+	}
+	// 恢复配置列表里的状态喵~
+	setConfState(conf, oldState)
+	// 只有当前配置才是详情面板展示对象时恢复面板喵~
+	if getCurrentConf() == conf {
+		// 恢复详情面板状态喵~
+		pv.setState(oldState)
+	}
+}
+
+// StartService 异步创建并启动 Windows 服务，不阻塞界面喵~
+func (pv *PanelView) StartService(conf *Conf) error {
+	// 校验并进入启动中状态喵~
+	oldState, err := pv.prepareStartService(conf)
+	// 喵~防御：准备失败时不启动服务喵~
+	if err != nil {
+		// 返回准备错误喵~
+		return err
+	}
+	// 在后台执行服务安装和启动喵~
 	go func() {
+		// 调用原版服务层创建并启动服务喵~
 		if err := services.InstallService(conf.Name(), conf.Path, !conf.Data.AutoStart()); err != nil {
+			// 回到 UI 线程报告错误喵~
 			pv.Synchronize(func() {
+				// 显示原服务层错误提示喵~
 				showErrorMessage(pv.Form(), i18n.Sprintf("Start config \"%s\"", conf.Name()), err.Error())
-				if conf.State == consts.ConfigStateStarting {
-					setConfState(conf, oldState)
-					if getCurrentConf() == conf {
-						pv.setState(oldState)
-					}
-				}
+				// 恢复启动前状态喵~
+				pv.restoreStartFailure(conf, oldState)
 			})
 		}
 	}()
+	// 返回 nil 表示已开始异步启动喵~
+	return nil
+}
+
+// StartServiceSync 在调用线程同步创建并启动服务，并返回真实结果喵~
+// 调用方必须位于 UI 线程；用于需要等待启动结果后再汇总的操作喵~
+func (pv *PanelView) StartServiceSync(conf *Conf) error {
+	// 校验并进入启动中状态喵~
+	oldState, err := pv.prepareStartService(conf)
+	// 喵~防御：准备失败时不启动服务喵~
+	if err != nil {
+		// 返回准备错误喵~
+		return err
+	}
+	// 同步调用原版服务层，只有真正启动成功才返回 nil 喵~
+	if err = services.InstallService(conf.Name(), conf.Path, !conf.Data.AutoStart()); err != nil {
+		// 恢复配置与面板状态喵~
+		pv.restoreStartFailure(conf, oldState)
+		// 返回真实启动错误喵~
+		return err
+	}
+	// 返回成功喵~
 	return nil
 }
 
