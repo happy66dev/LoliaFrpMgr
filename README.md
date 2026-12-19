@@ -1,18 +1,19 @@
-# FRP Manager
-
-[![GitHub Release](https://img.shields.io/github/tag/koho/frpmgr.svg?label=release)](https://github.com/koho/frpmgr/releases)
-[![FRP Version](https://img.shields.io/endpoint?url=https%3A%2F%2Fgo.shields.workers.dev%2Fkoho%2Ffrpmgr%2Fmaster%3Fname%3Dfrp)](https://github.com/fatedier/frp)
-[![GitHub Downloads](https://img.shields.io/github/downloads/koho/frpmgr/total.svg)](https://github.com/koho/frpmgr/releases)
+# LoliaFrpMgr
 
 English | [简体中文](README_zh.md)
 
-FRP Manager is a multi-node, graphical reverse proxy tool designed for [FRP](https://github.com/fatedier/frp) on Windows. It allows users to setup reverse proxy easily without writing the configuration file. FRP Manager offers a complete solution including editor, launcher, status tracking, and hot reload.
+LoliaFrpMgr is a Windows native desktop client based on [koho/frpmgr](https://github.com/koho/frpmgr). It keeps the Go + `lxn/walk` architecture and the original frpmgr workflows for normal FRP profiles, Windows services, logs, hot reload, and auto-start, while adding Lolia FRP account, node, and tunnel management.
 
-The tool was inspired by a common use case where we often need to combine multiple tools including client, configuration file, and launcher to create a stable service that exposes a local server behind a NAT or firewall to the Internet. Now, with FRP Manager, an all-in-one solution, you can avoid many tedious operations when deploying a reverse proxy.
+Lolia-specific code lives in `pkg/lolia`, `pkg/loliaimport`, and `ui/lolia*.go`. The generated Lolia profiles are plain standard frpc TOML and are validated with the original `fatedier/frp` strict configuration loader.
 
-The latest release requires at least Windows 10 or Server 2016. Please visit the **[Wiki](https://github.com/koho/frpmgr/wiki)** for comprehensive guides.
+See [LoliaFrpMgr design](docs/lolia-frpmgr-design.md) and [upstream baselines](docs/upstreams.md) for details. For a quick development build:
 
-![screenshot](/docs/screenshot_en.png)
+```powershell
+go test -tags noweb ./...
+go build -tags noweb -ldflags="-H windowsgui" -o dist\LoliaFrpMgr.exe ./cmd/frpmgr
+```
+
+To embed the icon, administrator manifest, and version resources, make sure `windres` is on `PATH`, then run `$env:FRPMGR_TARGET='amd64'; go run resource.go` before building.
 
 ## Features
 
