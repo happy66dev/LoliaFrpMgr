@@ -643,8 +643,8 @@ func (pv *ProxyView) onToggleProxy() {
 	}
 	proxy := pv.model.items[indexes[0]]
 	if !proxy.Disabled {
-		// 普通 frp 配置沿用原版“不能禁用全部映射”的保护，Lolia 受管配置则允许全部禁用喵~
-		if pv.model.data.CountStart()-count <= 0 && shouldBlockDisablingAllProxies(pv.model.conf) {
+		// 喵~防御：所有配置都至少保留一条启用映射，不能禁用全部映射喵~
+		if pv.model.data.CountStart()-count <= 0 {
 			return
 		}
 		if cc := getCurrentConf(); cc != nil && cc.State == consts.ConfigStateStarted {
@@ -728,9 +728,17 @@ func (pv *ProxyView) onMove(delta int) {
 	pv.table.SetCurrentIndex(targetIdx)
 }
 
+// cannotDisableAllProxiesHint 是“禁用”按钮因只剩最后一条启用映射而不可用时的悬停提示喵~
+const cannotDisableAllProxiesHint = "你可以停止配置来禁用所有映射"
+
 // switchToggleAction updates the toggle action based on the current selected proxies
 func (pv *ProxyView) switchToggleAction() {
 	indexes := pv.table.SelectedIndexes()
+	// 每次选中变化先清除旧的悬停提示，避免提示残留喵~
+	if pv.toolbar != nil {
+		// 清空工具栏提示文本喵~
+		_ = pv.toolbar.SetToolTipText("")
+	}
 	if len(indexes) == 0 || pv.model == nil {
 		pv.toggleAction.SetEnabled(false)
 		return
@@ -748,7 +756,13 @@ func (pv *ProxyView) switchToggleAction() {
 	} else if count == len(indexes) {
 		pv.toggleAction.SetText(i18n.Sprintf("Disable"))
 		pv.toggleAction.SetImage(loadIcon(res.IconDisable, 16))
-		pv.toggleAction.SetEnabled(pv.model.data.CountStart()-len(indexes) >= 1)
+		remainingEnabled := pv.model.data.CountStart() - len(indexes)
+		pv.toggleAction.SetEnabled(remainingEnabled >= 1)
+		// 只剩最后一条启用映射时按钮会置灰，悬停工具栏显示停止配置的替代方案喵~
+		if remainingEnabled <= 0 && pv.toolbar != nil {
+			// 设置“你可以停止配置来禁用所有映射”的悬停提示喵~
+			_ = pv.toolbar.SetToolTipText(cannotDisableAllProxiesHint)
+		}
 	} else {
 		pv.toggleAction.SetEnabled(false)
 	}
