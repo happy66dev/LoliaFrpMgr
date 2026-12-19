@@ -35,18 +35,20 @@ type ProxyView struct {
 	tracker *ProxyTracker
 
 	// Actions
-	newAction         *walk.Action
-	portAction        *walk.Action
-	rdAction          *walk.Action
-	sshAction         *walk.Action
-	webAction         *walk.Action
-	vncAction         *walk.Action
-	ftpAction         *walk.Action
-	httpFileAction    *walk.Action
-	proxyServerAction *walk.Action
-	editAction        *walk.Action
-	deleteAction      *walk.Action
-	toggleAction      *walk.Action
+	newAction             *walk.Action
+	portAction            *walk.Action
+	rdAction              *walk.Action
+	sshAction             *walk.Action
+	webAction             *walk.Action
+	vncAction             *walk.Action
+	ftpAction             *walk.Action
+	httpFileAction        *walk.Action
+	proxyServerAction     *walk.Action
+	editAction            *walk.Action
+	deleteAction          *walk.Action
+	toggleAction          *walk.Action
+	copyAction            *walk.Action
+	clipboardImportAction *walk.Action
 }
 
 func NewProxyView() *ProxyView {
@@ -79,8 +81,16 @@ func (pv *ProxyView) OnCreate() {
 		}
 	})
 	pv.table.SelectedIndexesChanged().Attach(pv.switchToggleAction)
+	// 选中代理变化后重新应用 Lolia 受管配置的限制喵~
+	pv.table.SelectedIndexesChanged().Attach(pv.applyLoliaRestrictions)
+	// 数据绑定重置或配置切换后重新应用 Lolia 受管配置的限制喵~
+	if confDB != nil {
+		confDB.ResetFinished().Attach(pv.applyLoliaRestrictions)
+	}
 	pv.table.FitColumnHeader(3, 0)
 	pv.table.FitColumnHeader(4, 68)
+	// 创建完成后立即应用一次 Lolia 受管配置的限制喵~
+	pv.applyLoliaRestrictions()
 }
 
 func (pv *ProxyView) Invalidate() {
@@ -91,10 +101,14 @@ func (pv *ProxyView) Invalidate() {
 		if conf.State == consts.ConfigStateStarted {
 			pv.startTracker(false)
 		}
+		// 切换配置后更新代理相关操作的 Lolia 限制喵~
+		pv.applyLoliaRestrictions()
 		return
 	}
 	pv.model = nil
 	pv.table.SetModel(nil)
+	// 清空模型后同步限制状态喵~
+	pv.applyLoliaRestrictions()
 }
 
 func (pv *ProxyView) startTracker(refresh bool) bool {
@@ -342,12 +356,14 @@ func (pv *ProxyView) createProxyTable() TableView {
 				},
 			},
 			Action{
+				AssignTo:    &pv.copyAction,
 				Enabled:     Bind("proxy.SelectedCount == 1"),
 				Text:        i18n.Sprintf("Create a Copy"),
 				Image:       loadIcon(res.IconSysCopy, 16),
 				OnTriggered: pv.onEditCopy,
 			},
 			Action{
+				AssignTo:    &pv.clipboardImportAction,
 				Text:        i18n.Sprintf("Import from Clipboard"),
 				Image:       loadIcon(res.IconClipboard, 16),
 				OnTriggered: pv.onClipboardImport,
@@ -494,6 +510,17 @@ func (pv *ProxyView) onCopyAccessAddr() {
 }
 
 func (pv *ProxyView) onClipboardImport() {
+	// 喵~防御：模型尚未创建时不处理导入喵~
+	if pv.model == nil {
+		// 直接返回喵~
+		return
+	}
+	// 喵~防御：Lolia 受管配置禁用剪贴板导入映射喵~
+	if isLoliaManagedConf(pv.model.conf) {
+		// 提示主人该操作不适用于受管配置喵~
+		showLoliaManagedNotice(pv.Form())
+		return
+	}
 	text, err := walk.Clipboard().Text()
 	if err != nil || strings.TrimSpace(text) == "" {
 		return
@@ -534,6 +561,12 @@ func (pv *ProxyView) onEditCopy() {
 	if idx < 0 || pv.model == nil {
 		return
 	}
+	// 喵~防御：Lolia 受管配置禁用创建副本喵~
+	if isLoliaManagedConf(pv.model.conf) {
+		// 提示主人该操作不适用于受管配置喵~
+		showLoliaManagedNotice(pv.Form())
+		return
+	}
 	var newProxy = *pv.model.items[idx].Proxy
 	newProxy.Name = ""
 	pv.onEdit(&newProxy, true)
@@ -566,6 +599,12 @@ func (pv *ProxyView) onDelete() {
 
 func (pv *ProxyView) onEdit(proxy *config.Proxy, create bool) {
 	if pv.model == nil {
+		return
+	}
+	// 喵~防御：Lolia 受管配置禁用原版添加或编辑映射喵~
+	if isLoliaManagedConf(pv.model.conf) {
+		// 提示主人只支持删除或禁用映射喵~
+		showLoliaManagedNotice(pv.Form())
 		return
 	}
 	except := proxy
@@ -648,6 +687,12 @@ func (pv *ProxyView) onQuickAdd(qa QuickAdd) {
 	if pv.model == nil {
 		return
 	}
+	// 喵~防御：Lolia 受管配置禁用快速添加映射喵~
+	if isLoliaManagedConf(pv.model.conf) {
+		// 提示主人该操作不适用于受管配置喵~
+		showLoliaManagedNotice(pv.Form())
+		return
+	}
 	var proxies []*config.Proxy
 	if r, _ := qa.Run(pv.Form()); r == walk.DlgCmdOK {
 		for _, proxy := range qa.GetProxies() {
@@ -714,6 +759,40 @@ func (pv *ProxyView) commit() {
 	if pv.model != nil {
 		commitConf(pv.model.conf, runFlagReload)
 	}
+}
+
+// applyLoliaRestrictions 禁用 Lolia 受管配置中不适用的原版映射操作喵~
+func (pv *ProxyView) applyLoliaRestrictions() {
+	// 喵~防御：工具栏动作尚未创建时不处理喵~
+	if pv == nil || pv.newAction == nil || pv.copyAction == nil || pv.clipboardImportAction == nil {
+		// 直接返回喵~
+		return
+	}
+	// 只有当前模型对应 Lolia 受管配置时才限制原版编辑功能喵~
+	isManagedLolia := pv.model != nil && isLoliaManagedConf(pv.model.conf)
+	// 准备快速添加的全部原版映射动作喵~
+	quickAddActions := []*walk.Action{
+		pv.portAction, pv.rdAction, pv.vncAction, pv.sshAction,
+		pv.webAction, pv.ftpAction, pv.httpFileAction, pv.proxyServerAction,
+	}
+	// 配置切换时先恢复普通配置的默认启用状态喵~
+	pv.newAction.SetEnabled(!isManagedLolia)
+	// 剪贴板导入仅在普通配置时可用喵~
+	pv.clipboardImportAction.SetEnabled(!isManagedLolia)
+	// 逐个恢复或禁用快速添加子动作喵~
+	for _, action := range quickAddActions {
+		// 喵~防御：空动作引用跳过，避免 panic喵~
+		if action != nil {
+			// 普通配置启用，Lolia 配置禁用喵~
+			action.SetEnabled(!isManagedLolia)
+		}
+	}
+	// 编辑与创建副本仅在普通配置且单选一条映射时启用喵~
+	allowEdit := !isManagedLolia && len(pv.table.SelectedIndexes()) == 1
+	// 应用编辑映射操作状态喵~
+	pv.editAction.SetEnabled(allowEdit)
+	// 应用创建副本操作状态喵~
+	pv.copyAction.SetEnabled(allowEdit)
 }
 
 // visitors returns a list of visitor names except the given proxy.

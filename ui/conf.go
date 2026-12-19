@@ -176,6 +176,21 @@ func getCurrentConf() *Conf {
 	return nil
 }
 
+// isLoliaManagedConf 判断配置是否由 Lolia 节点同步生成喵~
+func isLoliaManagedConf(conf *Conf) bool {
+	// 喵~防御：nil 配置或数据不是受管 Lolia 配置喵~
+	return conf != nil && conf.Data != nil && loliaimport.IsManagedLoliaProfile(conf.Data)
+}
+
+// loliaManagedConfigNotice 说明 Lolia 受管配置在配置页仅允许的原版映射操作喵~
+const loliaManagedConfigNotice = "该配置由 Lolia 隧道页同步生成，只支持删除映射或禁用/启用映射。"
+
+// showLoliaManagedNotice 向用户说明 Lolia 受管配置的限制喵~
+func showLoliaManagedNotice(owner walk.Form) {
+	// 用中性提示说明可用入口，避免用户误以为按钮失效喵~
+	showInfoMessage(owner, "Lolia 受管配置", loliaManagedConfigNotice)
+}
+
 // setCurrentConf set the current selected config, the views will get notified
 func setCurrentConf(conf *Conf) {
 	if confDB != nil {

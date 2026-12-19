@@ -132,6 +132,12 @@ func (m *ConfListModel) StateChanged() *walk.Event {
 	return m.stateChangedPublisher.Event()
 }
 
+// NotifyConfigContentChanged 通知配置内容已变化，供 Lolia 页面刷新隧道本机状态徽标喵~
+func (m *ConfListModel) NotifyConfigContentChanged() {
+	// 发布配置内容变化事件，所有已订阅的界面会重新计算喵~
+	m.stateChangedPublisher.Publish()
+}
+
 type ProxyModel struct {
 	walk.ReflectTableModelBase
 

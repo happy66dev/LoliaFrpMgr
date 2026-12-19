@@ -16,9 +16,10 @@ type ConfPage struct {
 	*walk.TabPage
 
 	// Views
-	confView    *ConfView
-	detailView  *DetailView
-	welcomeView *walk.Composite
+	confView          *ConfView
+	detailView        *DetailView
+	welcomeView       *walk.Composite
+	multiDeleteButton *walk.PushButton
 
 	svcCleanup func() error
 }
@@ -46,6 +47,8 @@ func (cp *ConfPage) Page() TabPage {
 							showError(err, cp.Form())
 							return
 						}
+						// 映射可能已删除或禁用，保存成功后通知 Lolia 页重新计算本机状态徽标喵~
+						cp.confView.model.NotifyConfigContentChanged()
 						if flag == runFlagForceStart {
 							// The service of config is stopped by other code, but it should be restarted
 						} else if conf.State == consts.ConfigStateStarted {
@@ -130,6 +133,7 @@ func (cp *ConfPage) createMultiSelectionView() Composite {
 		Children: []Widget{
 			HSpacer{},
 			PushButton{
+				AssignTo:  &cp.multiDeleteButton,
 				Text:      Bind(expr),
 				MinSize:   Size{Width: 200},
 				OnClicked: cp.confView.onDelete,
@@ -147,6 +151,14 @@ func (cp *ConfPage) OnCreate() {
 	if cp.confView.model.RowCount() > 0 {
 		cp.confView.listView.SetCurrentIndex(0)
 	}
+	// 选中项变化后更新批量删除按钮的 Lolia 限制喵~
+	cp.confView.listView.SelectedIndexesChanged().Attach(cp.applyLoliaBatchRestriction)
+	// 数据绑定重置后重新更新批量删除按钮的 Lolia 限制喵~
+	if confDB != nil {
+		confDB.ResetFinished().Attach(cp.applyLoliaBatchRestriction)
+	}
+	// 初次应用批量删除按钮的 Lolia 限制喵~
+	cp.applyLoliaBatchRestriction()
 	cp.confView.model.RowEdited().Attach(func(i int) {
 		cp.detailView.panelView.Invalidate(false)
 	})
@@ -179,6 +191,17 @@ func (cp *ConfPage) OnCreate() {
 		return
 	}
 	cp.svcCleanup = cleanup
+}
+
+// applyLoliaBatchRestriction 控制批量删除配置按钮是否适用于当前选择喵~
+func (cp *ConfPage) applyLoliaBatchRestriction() {
+	// 喵~防御：批量删除按钮或配置视图尚未创建时不处理喵~
+	if cp == nil || cp.multiDeleteButton == nil || cp.confView == nil {
+		// 直接返回喵~
+		return
+	}
+	// 选中任意 Lolia 受管配置时禁用批量删除整个配置的按钮喵~
+	cp.multiDeleteButton.SetEnabled(!cp.confView.selectionHasLolia())
 }
 
 func (cp *ConfPage) addVisibleChangedListener() {

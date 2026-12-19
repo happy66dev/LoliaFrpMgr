@@ -26,9 +26,14 @@ type ConfView struct {
 	*walk.Composite
 
 	// List view
-	listView     *walk.TableView
-	lsEditAction *walk.Action
-	model        *ConfListModel
+	listView           *walk.TableView
+	lsEditAction       *walk.Action
+	lsCopyAllAction    *walk.Action
+	lsCopyCommonAction *walk.Action
+	lsShareAction      *walk.Action
+	lsPropertiesAction *walk.Action
+	lsDeleteAction     *walk.Action
+	model              *ConfListModel
 
 	// Toolbar view
 	toolbar        *walk.ToolBar
@@ -116,8 +121,8 @@ func (cv *ConfView) View() Widget {
 						Text:    i18n.Sprintf("Create a Copy"),
 						Enabled: Bind("confView.SelectedCount == 1"),
 						Items: []MenuItem{
-							Action{Text: i18n.Sprintf("All"), OnTriggered: func() { cv.editCopy(true) }},
-							Action{Text: i18n.Sprintf("Common Only"), OnTriggered: func() { cv.editCopy(false) }},
+							Action{AssignTo: &cv.lsCopyAllAction, Text: i18n.Sprintf("All"), OnTriggered: func() { cv.editCopy(true) }},
+							Action{AssignTo: &cv.lsCopyCommonAction, Text: i18n.Sprintf("Common Only"), OnTriggered: func() { cv.editCopy(false) }},
 						},
 					},
 					Menu{
@@ -135,6 +140,7 @@ func (cv *ConfView) View() Widget {
 					},
 					Separator{},
 					Action{
+						AssignTo:    &cv.lsShareAction,
 						Text:        i18n.Sprintf("Copy Share Link"),
 						Enabled:     Bind("confView.SelectedCount == 1"),
 						OnTriggered: cv.onCopyShareLink,
@@ -145,10 +151,17 @@ func (cv *ConfView) View() Widget {
 						OnTriggered: cv.onExport,
 					},
 					Action{
-						Text:    i18n.Sprintf("Properties"),
-						Enabled: Bind("confView.SelectedCount == 1"),
+						AssignTo: &cv.lsPropertiesAction,
+						Text:     i18n.Sprintf("Properties"),
+						Enabled:  Bind("confView.SelectedCount == 1"),
 						OnTriggered: func() {
 							if conf := getCurrentConf(); conf != nil {
+								// 喵~防御：Lolia 受管配置不打开原版属性编辑喵~
+								if isLoliaManagedConf(conf) {
+									// 提示主人使用隧道页管理该配置喵~
+									showLoliaManagedNotice(cv.Form())
+									return
+								}
 								NewPropertiesDialog(conf).Run(cv.Form())
 							}
 						},
@@ -162,6 +175,7 @@ func (cv *ConfView) View() Widget {
 						},
 					},
 					Action{
+						AssignTo:    &cv.lsDeleteAction,
 						Text:        i18n.Sprintf("Delete"),
 						Enabled:     Bind("confView.SelectedCount > 0"),
 						OnTriggered: cv.onDelete,
@@ -277,7 +291,15 @@ func (cv *ConfView) OnCreate() {
 			cv.listView.SetCurrentIndex(-1)
 			setCurrentConf(nil)
 		}
+		// 选中项变化后重新应用 Lolia 受管配置的操作限制喵~
+		cv.applyLoliaRestrictions()
 	})
+	// 数据绑定重置后重新应用 Lolia 受管配置的操作限制喵~
+	if confDB != nil {
+		confDB.ResetFinished().Attach(cv.applyLoliaRestrictions)
+	}
+	// 创建完成后立即应用一次 Lolia 受管配置的操作限制喵~
+	cv.applyLoliaRestrictions()
 	// Setup toolbar
 	cv.tbAddAction.SetDefault(true)
 	cv.tbDeleteAction.SetToolTip(i18n.Sprintf("Delete"))
@@ -288,7 +310,14 @@ func (cv *ConfView) OnCreate() {
 }
 
 func (cv *ConfView) editCurrent() {
-	cv.onEditConf(getCurrentConf(), false)
+	conf := getCurrentConf()
+	// 喵~防御：Lolia 受管配置不能进入原版编辑对话框喵~
+	if isLoliaManagedConf(conf) {
+		// 提示主人改用隧道页喵~
+		showLoliaManagedNotice(cv.Form())
+		return
+	}
+	cv.onEditConf(conf, false)
 }
 
 func (cv *ConfView) editNew() {
@@ -297,6 +326,12 @@ func (cv *ConfView) editNew() {
 
 func (cv *ConfView) editCopy(all bool) {
 	if conf := getCurrentConf(); conf != nil {
+		// 喵~防御：Lolia 受管配置禁用原版复制配置功能喵~
+		if isLoliaManagedConf(conf) {
+			// 提示主人该操作不适用于受管配置喵~
+			showLoliaManagedNotice(cv.Form())
+			return
+		}
 		cv.onEditConf(NewConf("", conf.Data.Copy(all)), true)
 	}
 }
@@ -307,6 +342,12 @@ func (cv *ConfView) fixWidthToToolbarWidth() {
 }
 
 func (cv *ConfView) onEditConf(conf *Conf, create bool) {
+	// 喵~防御：编辑已有 Lolia 受管配置一律拒绝喵~
+	if !create && isLoliaManagedConf(conf) {
+		// 提示主人该配置只支持隧道页管理与删除/禁用映射喵~
+		showLoliaManagedNotice(cv.Form())
+		return
+	}
 	dlg := NewEditClientDialog(conf.Data, create)
 	if result, _ := dlg.Run(cv.Form()); result == walk.DlgCmdOK {
 		if create {
@@ -502,6 +543,12 @@ func (cv *ConfView) onClipboardImport() {
 
 func (cv *ConfView) onCopyShareLink() {
 	if conf := getCurrentConf(); conf != nil {
+		// 喵~防御：Lolia 受管配置不生成原版 frp 分享链接喵~
+		if isLoliaManagedConf(conf) {
+			// 提示主人该操作不适用于受管配置喵~
+			showLoliaManagedNotice(cv.Form())
+			return
+		}
 		content, err := os.ReadFile(conf.Path)
 		if err != nil {
 			showError(err, cv.Form())
@@ -528,6 +575,15 @@ func (cv *ConfView) onDelete() {
 	count := len(indexes)
 	if count == 0 {
 		return
+	}
+	// 喵~防御：包含 Lolia 受管配置时禁用删除整个配置的操作喵~
+	for _, index := range indexes {
+		// 只检查有效的配置索引喵~
+		if index >= 0 && index < len(cv.model.items) && isLoliaManagedConf(cv.model.items[index]) {
+			// 提示主人只允许删除映射或禁用映射喵~
+			showLoliaManagedNotice(cv.Form())
+			return
+		}
 	}
 	if count == 1 {
 		if conf := cv.model.items[indexes[0]]; conf != nil {
@@ -630,4 +686,60 @@ func (cv *ConfView) onMove(delta int) {
 	}
 	cv.model.Move(curIdx, targetIdx)
 	cv.listView.SetCurrentIndex(targetIdx)
+}
+
+// selectionHasLolia 返回当前配置选择中是否包含 Lolia 受管配置喵~
+func (cv *ConfView) selectionHasLolia() bool {
+	// 喵~防御：模型或列表尚未创建时没有 Lolia 选择喵~
+	if cv == nil || cv.listView == nil || cv.model == nil {
+		// 返回 false 保持普通行为喵~
+		return false
+	}
+	// 逐个检查当前选中的配置索引喵~
+	for _, index := range cv.listView.SelectedIndexes() {
+		// 喵~防御：跳过越界索引喵~
+		if index >= 0 && index < len(cv.model.items) && isLoliaManagedConf(cv.model.items[index]) {
+			// 只要包含任意一条 Lolia 受管配置就返回 true喵~
+			return true
+		}
+	}
+	// 没有 Lolia 受管配置被选中喵~
+	return false
+}
+
+// applyLoliaRestrictions 根据当前选择禁用不适用于 Lolia 受管配置的原版操作喵~
+func (cv *ConfView) applyLoliaRestrictions() {
+	// 喵~防御：列表尚未创建时没有可更新的操作喵~
+	if cv == nil || cv.listView == nil {
+		// 直接返回喵~
+		return
+	}
+	// 判断当前选择是否包含 Lolia 受管配置喵~
+	loliaSelected := cv.selectionHasLolia()
+	// 取得当前选择的配置数量喵~
+	selectedCount := len(cv.listView.SelectedIndexes())
+	// 编辑、创建副本、分享链接、属性只在单选普通配置时启用喵~
+	allowSingleConfigActions := selectedCount == 1 && !loliaSelected
+	// 应用编辑配置操作可用状态喵~
+	cv.lsEditAction.SetEnabled(allowSingleConfigActions)
+	// 应用创建副本子动作可用状态喵~
+	if cv.lsCopyAllAction != nil {
+		// 禁用全部复制子项喵~
+		cv.lsCopyAllAction.SetEnabled(allowSingleConfigActions)
+	}
+	// 应用仅复制通用字段子项可用状态喵~
+	if cv.lsCopyCommonAction != nil {
+		// 禁用通用字段复制子项喵~
+		cv.lsCopyCommonAction.SetEnabled(allowSingleConfigActions)
+	}
+	// 应用分享链接操作可用状态喵~
+	cv.lsShareAction.SetEnabled(allowSingleConfigActions)
+	// 应用属性操作可用状态喵~
+	cv.lsPropertiesAction.SetEnabled(allowSingleConfigActions)
+	// 删除整个配置在有选择且不含 Lolia 配置时启用喵~
+	allowDeleteConfig := selectedCount > 0 && !loliaSelected
+	// 应用右键删除配置可用状态喵~
+	cv.lsDeleteAction.SetEnabled(allowDeleteConfig)
+	// 应用工具栏删除配置可用状态喵~
+	cv.tbDeleteAction.SetEnabled(allowDeleteConfig)
 }

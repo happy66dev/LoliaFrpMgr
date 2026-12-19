@@ -1,0 +1,103 @@
+package ui
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/koho/frpmgr/pkg/config"
+	"github.com/koho/frpmgr/pkg/consts"
+	"github.com/koho/frpmgr/pkg/loliaimport"
+)
+
+// loliaLocalStateTestTOML 生成同一测试节点的标准 frpc 代理配置喵~
+func loliaLocalStateTestTOML(name string, tunnelType string, localPort int, remotePort int) string {
+	// 使用与 Lolia 接口一致的纯标准 frpc TOML 字段喵~
+	return fmt.Sprintf(`serverAddr = "node.example.com"
+serverPort = 7000
+auth.method = "token"
+auth.token = "tunnel-token-for-test"
+
+[[proxies]]
+name = %q
+type = %q
+localIP = "127.0.0.1"
+localPort = %d
+remotePort = %d
+`, name, tunnelType, localPort, remotePort)
+}
+
+// TestLoliaLocalTunnelStatesByProxy 验证本机隧道状态按当前映射本身而非配置节点级状态计算喵~
+func TestLoliaLocalTunnelStatesByProxy(t *testing.T) {
+	// 构造同一节点下两条受管隧道喵~
+	profile, err := loliaimport.BuildNodeProfile(7, "测试节点", []loliaimport.TunnelSource{
+		// 第一条 TCP 隧道喵~
+		{TunnelName: "tcp-one", StandardTOML: loliaLocalStateTestTOML("tcp-one", "tcp", 8080, 6000)},
+		// 第二条 UDP 隧道喵~
+		{TunnelName: "udp-one", StandardTOML: loliaLocalStateTestTOML("udp-one", "udp", 5353, 6001)},
+	}, "")
+	// 喵~防御：测试夹具构造失败时直接停止喵~
+	if err != nil {
+		// 报告夹具错误喵~
+		t.Fatalf("BuildNodeProfile 返回错误：%v", err)
+	}
+	// 创建正在运行的受管配置喵~
+	conf := &Conf{Path: PathOfConf("lolia-node-7.conf"), State: consts.ConfigStateStarted, Data: profile}
+	// 配置服务运行时两条映射都算本机正在跑喵~
+	states := buildLocalTunnelStatesFromConfs([]*Conf{conf})
+	// 核对初态两条隧道都是本机运行喵~
+	if len(states) != 2 || states["tcp-one"] != loliaLocalTunnelRunning || states["udp-one"] != loliaLocalTunnelRunning {
+		// 初态错误会让徽标从一开始就误导主人喵~
+		t.Fatalf("初始本机状态 = %#v，期望两条隧道均为运行", states)
+	}
+	// 将配置中的第一条代理移除，模拟配置页删除单个映射喵~
+	if len(profile.Proxies) != 2 || profile.Proxies[0].Name != "tcp-one" {
+		// 喵~防御：夹具顺序变化时先让测试失败，避免误删喵~
+		t.Fatalf("测试代理夹具顺序异常：%+v", profile.Proxies)
+	}
+	profile.DeleteProxy(0)
+	// 删除映射后旧元数据可能仍保留隧道名，但本机状态应以实际代理为准喵~
+	states = buildLocalTunnelStatesFromConfs([]*Conf{conf})
+	// 核对已删除隧道不再被标记本机运行喵~
+	if _, exists := states["tcp-one"]; exists {
+		// 已删除映射不应继续覆盖隧道页徽标喵~
+		t.Fatalf("删除 tcp-one 代理后仍存在本机状态：%#v", states)
+	}
+	// 核对未删除的隧道仍保持运行喵~
+	if states["udp-one"] != loliaLocalTunnelRunning {
+		// 删除其他映射不应影响剩余映射的本机状态喵~
+		t.Fatalf("删除 tcp-one 后 udp-one 状态 = %v，期望运行", states["udp-one"])
+	}
+	// 将剩余代理置为禁用，模拟配置页禁用单个映射喵~
+	profile.Proxies[0].Disabled = true
+	states = buildLocalTunnelStatesFromConfs([]*Conf{conf})
+	// 禁用的映射虽然有本地配置，但未参与运行喵~
+	if states["udp-one"] != loliaLocalTunnelStopped {
+		// 禁用映射不能继续显示本机正在跑喵~
+		t.Fatalf("禁用 udp-one 后状态 = %v，期望已导入未启动", states["udp-one"])
+	}
+	// 重新启用映射后应恢复本机运行状态喵~
+	profile.Proxies[0].Disabled = false
+	states = buildLocalTunnelStatesFromConfs([]*Conf{conf})
+	// 核对重新启用后的本机状态喵~
+	if states["udp-one"] != loliaLocalTunnelRunning {
+		// 重新启用映射应恢复本机运行徽标喵~
+		t.Fatalf("重新启用 udp-one 后状态 = %v，期望运行", states["udp-one"])
+	}
+	// 配置服务停止后每条剩余映射都应为已导入未启动喵~
+	conf.State = consts.ConfigStateStopped
+	states = buildLocalTunnelStatesFromConfs([]*Conf{conf})
+	// 核对配置停止后的本机状态喵~
+	if states["udp-one"] != loliaLocalTunnelStopped {
+		// 配置停止时映射不应显示本机运行喵~
+		t.Fatalf("配置停止后 udp-one 状态 = %v，期望已导入未启动", states["udp-one"])
+	}
+	// 准备验证非 Lolia 普通配置不参与受管状态计算喵~
+	normalConf := &Conf{State: consts.ConfigStateStarted, Data: &config.ClientConfig{}}
+	// 传入额外普通配置不应影响结果喵~
+	states = buildLocalTunnelStatesFromConfs([]*Conf{conf, normalConf})
+	// 核对普通配置没有给 Lolia 隧道新增本地状态喵~
+	if states["udp-one"] != loliaLocalTunnelStopped || len(states) != 1 {
+		// 普通配置不应被当作 Lolia 受管配置喵~
+		t.Fatalf("含普通配置时本机状态 = %#v", states)
+	}
+}

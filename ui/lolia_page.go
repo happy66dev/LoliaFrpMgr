@@ -1297,10 +1297,16 @@ func (lp *LoliaPage) clearData() {
 
 // buildLocalTunnelStates 根据本机受管配置和 Windows 服务状态构建本机隧道状态表喵~
 func (lp *LoliaPage) buildLocalTunnelStates() map[string]loliaLocalTunnelState {
+	// 把配置列表交给纯函数计算，便于用单元测试验证隧道级状态喵~
+	return buildLocalTunnelStatesFromConfs(getConfList())
+}
+
+// buildLocalTunnelStatesFromConfs 根据受管配置和 Windows 服务状态按映射级计算本机隧道状态喵~
+func buildLocalTunnelStatesFromConfs(confs []*Conf) map[string]loliaLocalTunnelState {
 	// 准备隧道名到本机状态的映射喵~
 	localStates := make(map[string]loliaLocalTunnelState)
 	// 遍历当前全部 frpmgr 配置喵~
-	for _, conf := range getConfList() {
+	for _, conf := range confs {
 		// 喵~防御：跳过 nil 配置或普通 frp 配置喵~
 		if conf == nil || conf.Data == nil || !loliaimport.IsManagedLoliaProfile(conf.Data) {
 			// 只处理 Lolia 受管配置喵~
@@ -1313,14 +1319,33 @@ func (lp *LoliaPage) buildLocalTunnelStates() map[string]loliaLocalTunnelState {
 			// 保存正在运行的本机状态喵~
 			localState = loliaLocalTunnelRunning
 		}
-		// 逐个读取该节点配置包含的隧道名喵~
-		for _, tunnelName := range loliaimport.ManagedTunnelNames(conf.Data) {
+		// 逐个读取该节点配置当前真实存在的代理，按映射级判断隧道本机状态喵~
+		for _, proxy := range conf.Data.Proxies {
+			// 喵~防御：跳过损坏的空代理喵~
+			if proxy == nil {
+				// 忽略无效代理喵~
+				continue
+			}
+			// 取得真实代理名作为隧道名，清理两侧空白喵~
+			tunnelName := strings.TrimSpace(proxy.Name)
+			// 喵~防御：空代理名不建立状态映射喵~
+			if tunnelName == "" {
+				// 跳过无效名称喵~
+				continue
+			}
+			// 单个映射被禁用时不应算作正在跑，归为本机已导入未启动喵~
+			proxyState := localState
+			// 只有配置服务运行且该代理未被禁用才算该隧道正在跑喵~
+			if proxyState == loliaLocalTunnelRunning && proxy.Disabled {
+				// 已禁用的映射实际没有运行喵~
+				proxyState = loliaLocalTunnelStopped
+			}
 			// 取得已有状态，缺失时为零值表示本机未导入喵~
 			existingState := localStates[tunnelName]
 			// 运行状态优先，未运行时只要本机有配置就保留已导入未启动喵~
-			if localState == loliaLocalTunnelRunning || existingState == loliaLocalTunnelAbsent {
+			if proxyState == loliaLocalTunnelRunning || existingState == loliaLocalTunnelAbsent {
 				// 保存当前隧道的本机状态喵~
-				localStates[tunnelName] = localState
+				localStates[tunnelName] = proxyState
 			}
 		}
 	}
