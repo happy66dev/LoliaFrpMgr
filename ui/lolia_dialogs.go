@@ -662,8 +662,8 @@ func (lp *LoliaPage) beginOAuthLogin(clientID string, scope string) {
 			}
 			// 在状态栏显示短码与地址，方便用户回看喵~
 			lp.setStatus(fmt.Sprintf("请在浏览器完成 OAuth2 授权，用户代码：%s", deviceCode.UserCode))
-			// 用原生消息框告知用户短码和地址喵~
-			showInfoMessage(lp.Form(), "Lolia OAuth2 设备授权", fmt.Sprintf("请在浏览器打开以下地址并完成授权：\n%s\n\n用户代码：%s\n\n程序将自动等待授权完成。", verificationURI, deviceCode.UserCode))
+			// 用带复制按钮的原生对话框告知用户短码和地址喵~
+			showLoliaDeviceAuthorizationPrompt(lp.Form(), verificationURI, deviceCode.UserCode)
 			// 打开系统默认浏览器直达授权页喵~
 			openPath(verificationURI)
 		})
@@ -727,4 +727,99 @@ func (lp *LoliaPage) beginOAuthLogin(clientID string, scope string) {
 			lp.refreshAll()
 		})
 	}()
+}
+
+// showLoliaDeviceAuthorizationPrompt 显示带复制按钮的 OAuth2 设备授权提示喵~
+func showLoliaDeviceAuthorizationPrompt(owner walk.Form, verificationURI string, userCode string) {
+	// 保存原生对话框指针供按钮回调使用喵~
+	var dialog *walk.Dialog
+	// 保存复制结果状态标签喵~
+	var copyStatusLabel *walk.Label
+	// 保存默认按钮引用，按回车时复制授权链接喵~
+	var copyURLButton *walk.PushButton
+	// 保存关闭按钮引用，支持 Esc 关闭对话框喵~
+	var closeButton *walk.PushButton
+	// 使用原生 Dialog 声明，保留 frpmgr 的字体与控件风格喵~
+	dialogWidget := Dialog{
+		// 把创建后的对话框保存到变量喵~
+		AssignTo: &dialog,
+		// 使用与 frpmgr 一致的钥匙图标喵~
+		Icon: loadIcon(res.IconKey, 32),
+		// 标题明确说明这是设备授权步骤喵~
+		Title: "Lolia OAuth2 设备授权",
+		// 使用 frpmgr 正文字体喵~
+		Font: res.TextRegular,
+		// 默认按钮执行复制链接，方便用户按回车喵~
+		DefaultButton: &copyURLButton,
+		// 关闭按钮响应 Esc 喵~
+		CancelButton: &closeButton,
+		// 使用纵向布局排列说明、按钮行和复制状态喵~
+		Layout: VBox{Margins: Margins{Left: 16, Top: 16, Right: 16, Bottom: 16}, Spacing: 10},
+		// 声明授权提示内容喵~
+		Children: []Widget{
+			// 显示完整验证地址和用户代码喵~
+			Label{Text: "请在浏览器打开以下地址并完成授权：\n" + verificationURI + "\n\n用户代码：" + userCode + "\n\n程序将自动等待授权完成。"},
+			// 放置复制授权链接、复制用户代码和关闭按钮喵~
+			Composite{
+				// 使用水平布局，关闭按钮靠右喵~
+				Layout: HBox{MarginsZero: true, Spacing: 8},
+				// 声明三个按钮喵~
+				Children: []Widget{
+					// 复制完整授权链接到系统剪贴板喵~
+					PushButton{AssignTo: &copyURLButton, Text: "复制授权链接", OnClicked: func() {
+						// 复制链接并把结果写到状态标签喵~
+						copyLoliaText(dialog, copyStatusLabel, verificationURI, "授权链接")
+					}},
+					// 复制用户代码到系统剪贴板喵~
+					PushButton{Text: "复制用户代码", OnClicked: func() {
+						// 复制用户代码并把结果写到状态标签喵~
+						copyLoliaText(dialog, copyStatusLabel, userCode, "用户代码")
+					}},
+					// 弹性空白把关闭按钮推到右侧喵~
+					HSpacer{},
+					// 关闭提示对话框，随后继续打开浏览器并等待授权喵~
+					PushButton{AssignTo: &closeButton, Text: "关闭", OnClicked: func() {
+						// 关闭对话框喵~
+						dialog.Cancel()
+					}},
+				},
+			},
+			// 显示复制操作的成功或失败状态喵~
+			Label{AssignTo: &copyStatusLabel, Text: "可复制授权链接或用户代码。"},
+		},
+	}
+	// 给对话框合适的初始宽度，避免授权链接被截断喵~
+	dialogWidget.MinSize = Size{Width: 620, Height: 270}
+	// 创建原生模态窗口喵~
+	if err := dialogWidget.Create(owner); err != nil {
+		// 喵~防御：创建失败时显示错误而不是让授权流程卡住喵~
+		showError(err, owner)
+		// 返回等待上层继续处理喵~
+		return
+	}
+	// 运行模态消息循环，直到用户关闭提示喵~
+	dialog.Run()
+}
+
+// copyLoliaText 把指定文本复制到剪贴板并更新提示状态喵~
+func copyLoliaText(owner walk.Form, statusLabel *walk.Label, text string, description string) {
+	// 喵~防御：空文本不应覆盖用户剪贴板中的有效内容喵~
+	if strings.TrimSpace(text) == "" {
+		// 显示空内容错误喵~
+		showErrorMessage(owner, "复制失败", "没有可复制的内容。")
+		// 返回等待用户操作喵~
+		return
+	}
+	// 调用原生剪贴板服务写入文本喵~
+	if err := walk.Clipboard().SetText(text); err != nil {
+		// 喵~防御：剪贴板被其他程序占用时显示错误并保留对话框喵~
+		showErrorMessage(owner, "复制失败", err.Error())
+		// 返回等待用户重试喵~
+		return
+	}
+	// 喵~防御：状态标签可能尚未创建，避免空指针喵~
+	if statusLabel != nil {
+		// 更新复制成功状态喵~
+		statusLabel.SetText("已复制" + description + "。")
+	}
 }
