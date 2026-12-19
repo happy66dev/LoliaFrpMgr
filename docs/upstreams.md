@@ -7,11 +7,6 @@ LoliaFrpMgr 的开发基线如下。上游源码保留各自原有历史与许�
 | koho/frpmgr | <https://github.com/koho/frpmgr> | `c6387cb3a3bb1d095f626eec8734e8ebe3bb475e` | Go + `lxn/walk` 桌面架构、普通 frp 配置模型、Windows 服务、日志、热重载与安装脚本 |
 | SALTWOOD/LoliaFrpClient | <https://github.com/SALTWOOD/LoliaFrpClient> | `85bfe888f351fc3e3a86f767231162f40ff2a646` | Lolia 接口字段、OAuth2 设备授权流程、签到限制与界面交互参考 |
 
-
-
-
-
-
 ## 迁移边界
 
 - LoliaFrpClient 的 `ApiOptions.BaseUrl` 默认值是 `https://api.lolia.link/api/v1`，普通 API 使用 `{code,msg,data}` envelope；OAuth2 设备码和令牌端点不使用 envelope，并使用表单编码。
