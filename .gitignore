@@ -2,3 +2,8 @@
 logs
 bin
 *.syso
+build-cache/
+tmp/
+downloads/
+pkg/util/testdata/
+pkg/config/testdata/
