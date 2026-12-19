@@ -150,7 +150,8 @@ func (cp *ConfPage) OnCreate() {
 		cp.confView.listView.SetCurrentIndex(0)
 	}
 	cp.confView.model.RowEdited().Attach(func(i int) {
-		cp.detailView.panelView.Invalidate(false)
+		// 配置数据被替换时同时重建代理表，避免配置页仍显示旧映射喵~
+		cp.detailView.Invalidate()
 	})
 	cp.addVisibleChangedListener()
 	cleanup, err := services.WatchConfigServices(func() []string {

@@ -1060,6 +1060,9 @@ func (lp *LoliaPage) OnCreate() {
 	lp.tunnelTable.SelectedIndexesChanged().Attach(lp.updateActionStates)
 	// 双击或回车分组标题时折叠或展开该组喵~
 	lp.tunnelTable.ItemActivated().Attach(lp.onTunnelItemActivated)
+	// 行集重置后强制整表重绘，避免虚拟列表只刷新鼠标悬停行喵~
+	lp.nodeTable.ItemCountChanged().Attach(func() { _ = lp.nodeTable.Invalidate() })
+	lp.tunnelTable.ItemCountChanged().Attach(func() { _ = lp.tunnelTable.Invalidate() })
 	// 配置服务状态变化时刷新隧道状态徽标喵~
 	if lp.confPage != nil && lp.confPage.confView != nil && lp.confPage.confView.model != nil {
 		// 监听配置列表的服务状态变化喵~
@@ -1978,6 +1981,15 @@ func (lp *LoliaPage) deleteSelectedTunnels() {
 
 // startSelectedTunnels 按节点分组获取标准配置、合并为原版 frpc 配置并运行喵~
 func (lp *LoliaPage) startSelectedTunnels() {
+	// 声明现有受管映射的只读快照结构，供本次增量启动合并喵~
+	type existingTunnelSnapshot struct {
+		// Name 是原版 frpc 的代理名，同时也是 Lolia 隧道名喵~
+		Name string
+		// Remark 是隧道显示备注，可为空喵~
+		Remark string
+		// Disabled 表示该代理当前是否被禁用喵~
+		Disabled bool
+	}
 	// 喵~防御：操作进行中时不重复启动喵~
 	if lp.busy {
 		// 直接返回喵~
@@ -2020,6 +2032,53 @@ func (lp *LoliaPage) startSelectedTunnels() {
 	lp.setStatus("正在准备所选隧道的原版 frpc 配置并启动...")
 	// 复制节点快照供后台线程读取，避免 UI 线程同时修改切片喵~
 	nodeSnapshot := append([]lolia.Node(nil), lp.nodes...)
+	// 记录每个选中节点现有受管配置的代理快照，供启动时合并旧映射喵~
+	existingTunnelsByNode := make(map[int][]existingTunnelSnapshot)
+	// 避免对同一节点重复查询现有配置喵~
+	checkedNodes := make(map[int]bool)
+	// 逐个选中隧道所属节点读取其已有受管配置喵~
+	for _, tunnel := range selectedTunnels {
+		// 喵~防御：仅在首次遇到有效节点时查询喵~
+		if tunnel.NodeID <= 0 || checkedNodes[tunnel.NodeID] {
+			// 跳过已检查或无效节点喵~
+			continue
+		}
+		// 标记该节点已检查喵~
+		checkedNodes[tunnel.NodeID] = true
+		// 查找该节点已有的受管配置喵~
+		existingConf, found, err := lp.confPage.confView.loliaProfileForNode(tunnel.NodeID)
+		// 喵~防御：无现有配置或查找失败时不补旧映射喵~
+		if err != nil || !found || existingConf == nil || existingConf.Data == nil {
+			// 继续下一个节点喵~
+			continue
+		}
+		// 读取现有隧道备注映射喵~
+		existingDisplayNames := loliaimport.ManagedTunnelDisplayNames(existingConf.Data)
+		// 逐个复制当前代理的元数据，避免后台线程访问界面对象喵~
+		for _, proxy := range existingConf.Data.Proxies {
+			// 喵~防御：跳过损坏的 nil 代理喵~
+			if proxy == nil {
+				// 继续下一个代理喵~
+				continue
+			}
+			// 清理代理名两侧空白喵~
+			proxyName := strings.TrimSpace(proxy.Name)
+			// 喵~防御：空代理名不纳入增量合并喵~
+			if proxyName == "" {
+				// 继续下一个代理喵~
+				continue
+			}
+			// 保存现有代理的快照喵~
+			existingTunnelsByNode[tunnel.NodeID] = append(existingTunnelsByNode[tunnel.NodeID], existingTunnelSnapshot{
+				// 保存代理名作为隧道业务键喵~
+				Name: proxyName,
+				// 保存显示备注供新配置沿用喵~
+				Remark: strings.TrimSpace(existingDisplayNames[proxyName]),
+				// 保存原有禁用状态喵~
+				Disabled: proxy.Disabled,
+			})
+		}
+	}
 	// 后台获取配置并完成纯数据合并喵~
 	go func() {
 		// 按节点 ID 分组，保证同一节点的多条隧道进入同一个 frpc 配置喵~
@@ -2035,6 +2094,16 @@ func (lp *LoliaPage) startSelectedTunnels() {
 		}
 		// 收集启动过程中遇到的错误喵~
 		problems := make([]string, 0)
+		// 记录各节点本次实际选中的隧道数量，用于成功提示喵~
+		selectedCountByNode := make(map[int]int)
+		// 逐条统计选中隧道数量喵~
+		for _, tunnel := range selectedTunnels {
+			// 喵~防御：无节点 ID 的隧道不计数喵~
+			if tunnel.NodeID > 0 {
+				// 累加该节点选中数喵~
+				selectedCountByNode[tunnel.NodeID]++
+			}
+		}
 		// 逐条获取标准配置喵~
 		for _, tunnel := range selectedTunnels {
 			// 隧道备注或名称用于错误提示喵~
@@ -2087,6 +2156,74 @@ func (lp *LoliaPage) startSelectedTunnels() {
 				StandardTOML: frpcConfig.Standard,
 			})
 		}
+		// 保存需保持禁用状态的旧映射名喵~
+		existingDisabledByNode := make(map[int]map[string]bool)
+		// 记录旧映射获取失败而不能更新的节点喵~
+		nodeMergeFailed := make(map[int]bool)
+		// 对每个有选中来源的节点补齐现有配置里的其他映射喵~
+		for nodeID, existingSnapshots := range existingTunnelsByNode {
+			// 只处理本次有选中来源的节点喵~
+			if _, exists := groupedSources[nodeID]; !exists {
+				// 跳过未选中的节点喵~
+				continue
+			}
+			// 记录该节点当前已收集的隧道名，避免重复喵~
+			seenNames := make(map[string]bool, len(groupedSources[nodeID]))
+			// 逐条标记本次选中的隧道名喵~
+			for _, source := range groupedSources[nodeID] {
+				// 记录隧道名作为去重键喵~
+				seenNames[strings.TrimSpace(source.TunnelName)] = true
+			}
+			// 逐个把未选中的旧代理补入本次合并来源喵~
+			for _, existing := range existingSnapshots {
+				// 已被本次选中的隧道无需重复补入喵~
+				if seenNames[existing.Name] {
+					// 继续下一个旧代理喵~
+					continue
+				}
+				// 从 Lolia API 重新获取该旧隧道的最新标准配置喵~
+				frpcConfig, err := lp.client.GetFrpcConfig(lp.ctx, existing.Name)
+				// 喵~防御：旧映射配置获取失败时中止该节点合并，避免意外丢映射喵~
+				if err != nil {
+					// 记录获取错误喵~
+					problems = append(problems, fmt.Sprintf("%s：%s", existing.Name, loliaFriendlyError(err)))
+					// 标记该节点本次不可更新喵~
+					nodeMergeFailed[nodeID] = true
+					// 继续收集其他错误喵~
+					continue
+				}
+				// 喵~防御：空标准配置不能用于增量合并喵~
+				if frpcConfig == nil || strings.TrimSpace(frpcConfig.Standard) == "" {
+					// 记录空配置错误喵~
+					problems = append(problems, fmt.Sprintf("%s：服务端未返回标准 frpc 配置", existing.Name))
+					// 标记该节点本次不可更新喵~
+					nodeMergeFailed[nodeID] = true
+					// 继续收集其他错误喵~
+					continue
+				}
+				// 把旧隧道的最新配置追加到同节点来源喵~
+				groupedSources[nodeID] = append(groupedSources[nodeID], loliaimport.TunnelSource{
+					// 使用原代理名作为隧道业务键喵~
+					TunnelName: existing.Name,
+					// 沿用现有显示备注喵~
+					Remark: existing.Remark,
+					// 使用从 API 获取的最新标准配置喵~
+					StandardTOML: frpcConfig.Standard,
+				})
+				// 记录该旧代理已加入来源喵~
+				seenNames[existing.Name] = true
+				// 旧代理原本禁用时在重建后继续保持禁用喵~
+				if existing.Disabled {
+					// 初始化该节点的禁用代理集合喵~
+					if existingDisabledByNode[nodeID] == nil {
+						// 创建禁用代理集合喵~
+						existingDisabledByNode[nodeID] = make(map[string]bool)
+					}
+					// 保存禁用代理名喵~
+					existingDisabledByNode[nodeID][existing.Name] = true
+				}
+			}
+		}
 		// 准备按节点构建后的启动任务喵~
 		type preparedNodeProfile struct {
 			// nodeID 是目标 Lolia 节点 ID 喵~
@@ -2100,6 +2237,11 @@ func (lp *LoliaPage) startSelectedTunnels() {
 		preparedProfiles := make([]preparedNodeProfile, 0, len(nodeOrder))
 		// 按稳定顺序构建每个节点的合并配置喵~
 		for _, nodeID := range nodeOrder {
+			// 喵~防御：旧映射未能完整获取时跳过该节点，保留原配置不动喵~
+			if nodeMergeFailed[nodeID] {
+				// 继续处理其他节点喵~
+				continue
+			}
 			// 读取该节点的隧道来源列表喵~
 			sources := groupedSources[nodeID]
 			// 合并为同一原版 frpc 服务的多代理配置喵~
@@ -2111,8 +2253,16 @@ func (lp *LoliaPage) startSelectedTunnels() {
 				// 继续处理其他节点喵~
 				continue
 			}
+			// 逐条恢复旧映射的禁用状态，避免增量合并意外启用它们喵~
+			for _, proxy := range profile.Proxies {
+				// 喵~防御：空代理或未标记禁用的保持可用喵~
+				if proxy != nil && existingDisabledByNode[nodeID][proxy.Name] {
+					// 恢复禁用状态喵~
+					proxy.Disabled = true
+				}
+			}
 			// 保存成功构建的节点任务喵~
-			preparedProfiles = append(preparedProfiles, preparedNodeProfile{nodeID: nodeID, tunnelCount: len(sources), profile: profile})
+			preparedProfiles = append(preparedProfiles, preparedNodeProfile{nodeID: nodeID, tunnelCount: selectedCountByNode[nodeID], profile: profile})
 		}
 		// 回到 UI 线程执行配置列表更新与服务启动喵~
 		lp.uiUpdate(func() {
