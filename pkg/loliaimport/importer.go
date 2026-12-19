@@ -261,11 +261,8 @@ func BuildNodeProfile(nodeID int, nodeName string, tunnels []TunnelSource, displ
 			// 继续处理下一条隧道喵~
 			continue
 		}
-		// 喵~防御：只有连接参数完全一致才能复用同一条 frpc 服务连接喵~
-		if !connectionCompatible(mergedProfile.ClientCommon, profile.ClientCommon) {
-			// 指出不兼容的隧道名，方便用户改选同一节点下的隧道喵~
-			return nil, fmt.Errorf("导入 Lolia 隧道 %q 失败：节点连接参数与首条隧道不一致，不能合并到同一 frpc 服务", normalizedTunnelName)
-		}
+		// 同一次启动已按节点 ID 分组，同节点隧道共用首条隧道的连接参数喵~
+		// 各隧道标准配置中的本地默认项可能不同（例如 loginFailExit），不应据此拒绝合并喵~
 		// 追加该隧道的代理，使一条 frpc 服务承载多条隧道喵~
 		mergedProfile.Proxies = append(mergedProfile.Proxies, profile.Proxies...)
 		// 记录该隧道的名称喵~
