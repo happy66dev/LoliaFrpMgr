@@ -2451,7 +2451,7 @@ func (lp *LoliaPage) stopSelectedTunnels() {
 			// 继续处理其他节点喵~
 			continue
 		}
-		// 喵~防御：若所选正好是该节点全部启用映射，就停止服务以遵守“不可以禁用所有映射”喵~
+		// 若所选正好是该节点全部启用映射，就停止服务让这些隧道全部离线喵~
 		if activeRemaining == 0 {
 			// 调用现有服务层停止整个节点服务，但此时节点内没有其他运行映射会受影响喵~
 			if err := lp.confPage.detailView.panelView.StopService(conf); err != nil {

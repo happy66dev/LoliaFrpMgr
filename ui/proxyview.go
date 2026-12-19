@@ -643,8 +643,8 @@ func (pv *ProxyView) onToggleProxy() {
 	}
 	proxy := pv.model.items[indexes[0]]
 	if !proxy.Disabled {
-		// We can't disable all proxies
-		if pv.model.data.CountStart()-count <= 0 {
+		// 普通 frp 配置沿用原版“不能禁用全部映射”的保护，Lolia 受管配置则允许全部禁用喵~
+		if pv.model.data.CountStart()-count <= 0 && shouldBlockDisablingAllProxies(pv.model.conf) {
 			return
 		}
 		if cc := getCurrentConf(); cc != nil && cc.State == consts.ConfigStateStarted {

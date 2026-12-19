@@ -182,6 +182,12 @@ func isLoliaManagedConf(conf *Conf) bool {
 	return conf != nil && conf.Data != nil && loliaimport.IsManagedLoliaProfile(conf.Data)
 }
 
+// shouldBlockDisablingAllProxies 判断是否沿用原版“不能禁用全部映射”的保护喵~
+func shouldBlockDisablingAllProxies(conf *Conf) bool {
+	// Lolia 受管配置允许用户禁用所有映射，普通 frp 配置保留原版保护喵~
+	return !isLoliaManagedConf(conf)
+}
+
 // loliaManagedConfigNotice 说明 Lolia 受管配置在配置页仅允许的原版映射操作喵~
 const loliaManagedConfigNotice = "该配置由 Lolia 隧道页同步生成，只支持删除映射或禁用/启用映射。"
 
