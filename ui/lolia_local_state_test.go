@@ -132,3 +132,46 @@ func TestExportableConfsSkipLolia(t *testing.T) {
 		t.Fatalf("全为 Lolia 配置时的可导出列表 = %#v，期望空", onlyManaged)
 	}
 }
+
+// TestCountLoliaActiveProxySelection 验证隧道级停止计划只统计启用的所选映射与其他启用映射喵~
+func TestCountLoliaActiveProxySelection(t *testing.T) {
+	// 构造同一节点两条启用映射的受管配置喵~
+	profile, err := loliaimport.BuildNodeProfile(7, "测试节点", []loliaimport.TunnelSource{
+		// 第一条 TCP 隧道喵~
+		{TunnelName: "tcp-one", StandardTOML: loliaLocalStateTestTOML("tcp-one", "tcp", 8080, 6000)},
+		// 第二条 UDP 隧道喵~
+		{TunnelName: "udp-one", StandardTOML: loliaLocalStateTestTOML("udp-one", "udp", 5353, 6001)},
+	}, "")
+	// 喵~防御：测试夹具构造失败时直接停止喵~
+	if err != nil {
+		// 报告夹具错误喵~
+		t.Fatalf("BuildNodeProfile 返回错误：%v", err)
+	}
+	// 只选中第一条启用映射时，应有一条未选中启用映射保留喵~
+	selectedOne := map[string]struct{}{"tcp-one": {}}
+	// 统计选中的启用数和未选中的启用数喵~
+	activeSelected, activeRemaining := countLoliaActiveProxySelection(profile.Proxies, selectedOne)
+	// 核对部分停止时不会停整个服务喵~
+	if activeSelected != 1 || activeRemaining != 1 {
+		// 统计错误会误停其他隧道喵~
+		t.Fatalf("只选第一条时 activeSelected=%d activeRemaining=%d，期望 1/1", activeSelected, activeRemaining)
+	}
+	// 同时选中全部启用映射时应没有其他启用映射剩余喵~
+	selectedBoth := map[string]struct{}{"tcp-one": {}, "udp-one": {}}
+	// 统计全选时的启用数量喵~
+	activeSelected, activeRemaining = countLoliaActiveProxySelection(profile.Proxies, selectedBoth)
+	// 核对全选只停止服务而非禁用所有映射喵~
+	if activeSelected != 2 || activeRemaining != 0 {
+		// 全选统计错误会影响最后一条的停止策略喵~
+		t.Fatalf("全选时 activeSelected=%d activeRemaining=%d，期望 2/0", activeSelected, activeRemaining)
+	}
+	// 禁用一个未选中映射后该禁用映射不应再算作启用剩余喵~
+	profile.Proxies[1].Disabled = true
+	// 再次统计只选第一条时的启用情况喵~
+	activeSelected, activeRemaining = countLoliaActiveProxySelection(profile.Proxies, selectedOne)
+	// 核对接管禁用映射不会阻止只禁用所选隧道喵~
+	if activeSelected != 1 || activeRemaining != 0 {
+		// 已禁用映射不应算作其他启用映射喵~
+		t.Fatalf("其他代理禁用时 activeSelected=%d activeRemaining=%d，期望 1/0", activeSelected, activeRemaining)
+	}
+}
