@@ -1,6 +1,7 @@
 *.ini
 logs
 bin
+dist/
 *.syso
 build-cache/
 tmp/
