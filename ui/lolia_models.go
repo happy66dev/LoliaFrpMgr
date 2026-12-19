@@ -36,12 +36,14 @@ type loliaNodeFilter struct {
 	Query string
 	// OnlineOnly 表示是否只显示在线或已认证节点喵~
 	OnlineOnly bool
-	// NeedKYC 表示是否只显示需要实名认证的节点喵~
-	NeedKYC bool
+	// WithoutKYC 表示是否只显示不要求实名认证的节点喵~
+	WithoutKYC bool
 	// HighTraffic 表示是否只显示大流量节点喵~
 	HighTraffic bool
 	// RegionCode 是地区代码筛选，空字符串表示全部区域喵~
 	RegionCode string
+	// Protocol 是节点支持协议筛选，空字符串表示全部协议喵~
+	Protocol string
 }
 
 // loliaNodeModel 是 Lolia 节点表使用的只读模型喵~
@@ -91,6 +93,8 @@ func (m *loliaNodeModel) SetFilter(filter loliaNodeFilter) {
 	filter.Query = strings.ToLower(strings.TrimSpace(filter.Query))
 	// 统一地区代码大小写并清理两侧空白喵~
 	filter.RegionCode = strings.ToUpper(strings.TrimSpace(filter.RegionCode))
+	// 统一协议筛选值大小写并清理两侧空白喵~
+	filter.Protocol = strings.ToLower(strings.TrimSpace(filter.Protocol))
 	// 保存完整的节点筛选条件喵~
 	m.filter = filter
 	// 重新计算展示行并刷新表格喵~
@@ -144,9 +148,9 @@ func (m *loliaNodeModel) matchesFilter(row *loliaNodeRow) bool {
 		// 离线或未知状态不显示喵~
 		return false
 	}
-	// 喵~防御：勾选需实名标签时只保留要求实名认证的节点喵~
-	if m.filter.NeedKYC && !node.NeedKYC {
-		// 不需要实名的节点不显示喵~
+	// 喵~防御：勾选无需实名筛选时只保留不要求实名认证的节点喵~
+	if m.filter.WithoutKYC && node.NeedKYC {
+		// 需要实名认证的节点不显示喵~
 		return false
 	}
 	// 喵~防御：勾选大流量标签时只保留大流量节点喵~
@@ -157,6 +161,11 @@ func (m *loliaNodeModel) matchesFilter(row *loliaNodeRow) bool {
 	// 喵~防御：选择地区标签时只保留地区代码一致的节点喵~
 	if m.filter.RegionCode != "" && !strings.EqualFold(strings.TrimSpace(node.RegionCode), m.filter.RegionCode) {
 		// 其他地区节点不显示喵~
+		return false
+	}
+	// 喵~防御：选择协议筛选时只保留明确支持该协议的节点喵~
+	if m.filter.Protocol != "" && !loliaNodeSupports(node, m.filter.Protocol) {
+		// 不支持目标协议的节点不显示喵~
 		return false
 	}
 	// 喵~防御：关键字为空时无需拼接搜索文本喵~
@@ -376,6 +385,8 @@ type loliaTunnelModel struct {
 	filter loliaTunnelFilter
 	// groupBy 是当前分组维度，空字符串表示不分组喵~
 	groupBy string
+	// collapsedGroups 记录按分组键折叠的组，true 表示隐藏该组隧道行喵~
+	collapsedGroups map[string]bool
 	// localStates 保存本机受管配置对每条隧道的状态喵~
 	localStates map[string]loliaLocalTunnelState
 	// nodeOnline 保存已知节点的在线状态，缺失表示节点列表未包含该节点喵~
@@ -394,6 +405,8 @@ func newLoliaTunnelModel() *loliaTunnelModel {
 	return &loliaTunnelModel{
 		// 默认不分组喵~
 		groupBy: "",
+		// 默认没有折叠分组喵~
+		collapsedGroups: make(map[string]bool),
 		// 默认没有本机受管状态喵~
 		localStates: make(map[string]loliaLocalTunnelState),
 		// 默认没有节点在线快照喵~
@@ -441,6 +454,8 @@ func (m *loliaTunnelModel) SetGroupBy(groupBy string) {
 	}
 	// 保存新的分组维度喵~
 	m.groupBy = normalizedGroupBy
+	// 切换分组维度后清空旧维度的折叠状态喵~
+	m.collapsedGroups = make(map[string]bool)
 	// 按新分组维度重新生成展示行喵~
 	m.applyView()
 }
@@ -688,8 +703,20 @@ func (m *loliaTunnelModel) applyView() {
 	for _, key := range groupKeys {
 		// 取得当前分组喵~
 		group := groups[key]
-		// 追加分组标题行，并附带组内隧道数量喵~
-		groupedRows = append(groupedRows, &loliaTunnelRow{isGroup: true, groupKey: key, groupTitle: fmt.Sprintf("%s（%d）", group.title, len(group.rows))})
+		// 根据分组是否折叠选择展开或折叠的指示符喵~
+		groupMarker := "▾"
+		// 已折叠分组使用向右三角并在标题中标注喵~
+		if m.collapsedGroups[key] {
+			// 提示用户可以双击或回车重新展开喵~
+			groupMarker = "▸"
+		}
+		// 追加分组标题行，并附带折叠标记和组内隧道数量喵~
+		groupedRows = append(groupedRows, &loliaTunnelRow{isGroup: true, groupKey: key, groupTitle: fmt.Sprintf("%s %s（%d）", groupMarker, group.title, len(group.rows))})
+		// 已折叠时隐藏组内隧道行喵~
+		if m.collapsedGroups[key] {
+			// 继续处理下一个分组喵~
+			continue
+		}
 		// 追加该组内的隧道行喵~
 		groupedRows = append(groupedRows, group.rows...)
 	}
@@ -697,6 +724,28 @@ func (m *loliaTunnelModel) applyView() {
 	m.items = groupedRows
 	// 通知 TableView 重置全部行喵~
 	m.PublishRowsReset()
+}
+
+// ToggleTunnelGroup 切换指定展示行的分组折叠状态并返回是否切换成功喵~
+func (m *loliaTunnelModel) ToggleTunnelGroup(rowIndex int) bool {
+	// 喵~防御：越界或非分组标题行不处理喵~
+	if rowIndex < 0 || rowIndex >= len(m.items) || m.items[rowIndex] == nil || !m.items[rowIndex].isGroup {
+		// 返回未切换，让调用方保持原状态喵~
+		return false
+	}
+	// 喵~防御：折叠状态表尚未初始化时创建空表喵~
+	if m.collapsedGroups == nil {
+		// 初始化空映射喵~
+		m.collapsedGroups = make(map[string]bool)
+	}
+	// 取得当前分组唯一键喵~
+	groupKey := m.items[rowIndex].groupKey
+	// 反转该组的折叠状态喵~
+	m.collapsedGroups[groupKey] = !m.collapsedGroups[groupKey]
+	// 刷新显示行喵~
+	m.applyView()
+	// 返回已切换喵~
+	return true
 }
 
 // matchesFilter 判断隧道行是否满足搜索关键字和全部标签条件喵~

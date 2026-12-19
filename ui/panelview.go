@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -349,8 +350,8 @@ func (pv *PanelView) copyAddress() {
 		// 返回等待配置刷新喵~
 		return
 	}
-	// 尝试把服务器地址写入剪贴板喵~
-	if err := walk.Clipboard().SetText(address); err != nil {
+	// 写入并回读校验剪贴板，只有确认成功才显示“已复制”喵~
+	if err := verifiedClipboardSetText(address); err != nil {
 		// 显示复制失败反馈喵~
 		pv.setCopyStatus("复制失败")
 		// 弹出明确错误，避免用户以为复制成功喵~
@@ -360,6 +361,34 @@ func (pv *PanelView) copyAddress() {
 	}
 	// 显示复制成功反馈喵~
 	pv.setCopyStatus("已复制")
+}
+
+// verifiedClipboardSetText 清空并写入文本，再回读确认，避免显示成功但剪贴板为空喵~
+func verifiedClipboardSetText(text string) error {
+	// 按 Windows 剪贴板规范先清空，避免旧所有者造成写入无效喵~
+	if err := walk.Clipboard().Clear(); err != nil {
+		// 返回可理解的清空失败原因喵~
+		return fmt.Errorf("清空剪贴板失败：%w", err)
+	}
+	// 把目标文本写入系统 Unicode 剪贴板喵~
+	if err := walk.Clipboard().SetText(text); err != nil {
+		// 返回可理解的写入失败原因喵~
+		return fmt.Errorf("写入剪贴板失败：%w", err)
+	}
+	// 立即回读剪贴板，确认系统实际保存了目标文本喵~
+	readBackText, err := walk.Clipboard().Text()
+	// 喵~防御：回读失败时不能提示复制成功喵~
+	if err != nil {
+		// 返回剪贴板回读失败喵~
+		return fmt.Errorf("回读剪贴板失败：%w", err)
+	}
+	// 喵~防御：回读内容不一致说明剪贴板被清空或被其他程序改写喵~
+	if readBackText != text {
+		// 返回明确的内容不一致错误喵~
+		return fmt.Errorf("剪贴板回读内容与要复制的文本不一致")
+	}
+	// 确认剪贴板内容可用后返回成功喵~
+	return nil
 }
 
 // setCopyStatus 更新服务器地址复制提示喵~
