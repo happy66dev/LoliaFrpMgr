@@ -132,3 +132,30 @@ func TestExportableConfsSkipLolia(t *testing.T) {
 		t.Fatalf("全为 Lolia 配置时的可导出列表 = %#v，期望空", onlyManaged)
 	}
 }
+
+// TestLoliaAllowsDisablingAllProxies 验证 Lolia 受管配置允许禁用到没有可用映射，普通配置仍保留保护喵~
+func TestLoliaAllowsDisablingAllProxies(t *testing.T) {
+	// 构造一个 Lolia 受管配置作为“允许全部禁用”的样例喵~
+	profile, err := loliaimport.BuildNodeProfile(7, "测试节点", []loliaimport.TunnelSource{
+		// 使用一条标准代理配置喵~
+		{TunnelName: "tcp-one", StandardTOML: loliaLocalStateTestTOML("tcp-one", "tcp", 8080, 6000)},
+	}, "")
+	// 喵~防御：测试夹具构造失败时直接停止喵~
+	if err != nil {
+		// 报告夹具错误喵~
+		t.Fatalf("BuildNodeProfile 返回错误：%v", err)
+	}
+	// 准备受管配置和普通配置喵~
+	managedConf := &Conf{Path: PathOfConf("lolia-node-7.conf"), Data: profile}
+	normalConf := &Conf{Data: &config.ClientConfig{}}
+	// 核对 Lolia 受管配置不应被原版保护拦截喵~
+	if shouldBlockDisablingAllProxies(managedConf) {
+		// 受管配置应允许全部禁用喵~
+		t.Fatalf("Lolia 受管配置不应被“不能禁用全部映射”保护拦截")
+	}
+	// 核对普通配置仍保留原版保护喵~
+	if !shouldBlockDisablingAllProxies(normalConf) {
+		// 普通配置行为不应改变喵~
+		t.Fatalf("普通 frp 配置应保留“不能禁用全部映射”保护")
+	}
+}
