@@ -15,6 +15,14 @@ go build -tags noweb -ldflags="-H windowsgui" -o dist\LoliaFrpMgr.exe ./cmd/frpm
 
 To embed the icon, administrator manifest, and version resources, make sure `windres` is on `PATH`, then run `$env:FRPMGR_TARGET='amd64'; go run resource.go` before building.
 
+### Screenshots
+
+![LoliaFrpMgr tunnel page grouped by node](docs/screenshots/lolia-tab.png)
+
+![LoliaFrpMgr tunnel page showing locally running tunnels](docs/screenshots/lolia-local-running.png)
+
+![LoliaFrpMgr configuration page for a Lolia-managed profile](docs/screenshots/lolia-config.png)
+
 ## Features
 
 - **Closable GUI:** All launched configurations will run independently as background services, so you can close the GUI after finishing all settings.

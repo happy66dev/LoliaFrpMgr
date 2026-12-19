@@ -21,7 +21,13 @@ LoliaFrpMgr 是基于 [koho/frpmgr](https://github.com/koho/frpmgr) 的 Windows 
 
 详细设计见 [LoliaFrpMgr 设计说明](docs/lolia-frpmgr-design.md)，上游来源见 [上游基线](docs/upstreams.md)。
 
-![LoliaFrpMgr 原生界面](docs/screenshots/lolia-tab.png)
+### 界面预览
+
+![LoliaFrpMgr 隧道页：按节点分组查看隧道与状态](docs/screenshots/lolia-tab.png)
+
+![LoliaFrpMgr 隧道页：本机正在跑的隧道](docs/screenshots/lolia-local-running.png)
+
+![LoliaFrpMgr 配置页：Lolia 受管配置与映射](docs/screenshots/lolia-config.png)
 
 ## Lolia 使用流程
 
