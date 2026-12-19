@@ -74,6 +74,7 @@ LoliaFrpMgr 以 `koho/frpmgr`（commit `c6387cb3a3bb1d095f626eec8734e8ebe3bb475e
 - 配置页服务器地址复制先清空剪贴板，再写入 Unicode 文本并立即回读校验；清空、写入或回读失败都会显示错误，只有确认内容一致才显示“已复制”。地址文本仍为 frpc 的 serverAddr。
 - 隧道协议筛选保留 TCP、UDP、HTTP、HTTPS 四类，筛选比较忽略大小写，协议为空或未知时不会误匹配。
 - 节点筛选区新增“协议”下拉（全部协议、TCP、UDP、HTTP/HTTPS），按节点的 `SupportedProtocols` 大小写不敏感匹配，HTTP/HTTPS 合并为同一协议组；未知协议不误匹配，并可与搜索、在线、无需实名、大流量、地区筛选组合使用。
+- Lolia 账号摘要与状态标签使用末尾省略模式（`EllipsisMode: EllipsisEnd`），过长错误文本不会撑宽主窗口；悬停标签可查看完整文本。
 
 ## 错误与边界
 
