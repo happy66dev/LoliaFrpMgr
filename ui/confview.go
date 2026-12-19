@@ -576,15 +576,6 @@ func (cv *ConfView) onDelete() {
 	if count == 0 {
 		return
 	}
-	// 喵~防御：包含 Lolia 受管配置时禁用删除整个配置的操作喵~
-	for _, index := range indexes {
-		// 只检查有效的配置索引喵~
-		if index >= 0 && index < len(cv.model.items) && isLoliaManagedConf(cv.model.items[index]) {
-			// 提示主人只允许删除映射或禁用映射喵~
-			showLoliaManagedNotice(cv.Form())
-			return
-		}
-	}
 	if count == 1 {
 		if conf := cv.model.items[indexes[0]]; conf != nil {
 			if walk.MsgBox(cv.Form(), i18n.Sprintf("Delete config \"%s\"", conf.Name()),
@@ -637,6 +628,14 @@ func (cv *ConfView) onDelete() {
 }
 
 func (cv *ConfView) onExport() {
+	// 导出前过滤 Lolia 受管配置，原版 frp 配置导出时自动跳过它们喵~
+	exportConfs := exportableConfs(cv.model.List())
+	// 喵~防御：没有可导出的普通配置时给出提示，不生成空 ZIP喵~
+	if len(exportConfs) == 0 {
+		// 使用中性提示说明跳过原因喵~
+		showWarningMessage(cv.Form(), i18n.Sprintf("Export All Configs to ZIP"), "没有可导出的原版 frp 配置；Lolia 受管配置已跳过。")
+		return
+	}
 	dlg := walk.FileDialog{
 		Filter: res.FilterZip,
 		Title:  i18n.Sprintf("Export All Configs to ZIP"),
@@ -649,12 +648,30 @@ func (cv *ConfView) onExport() {
 	if !strings.HasSuffix(dlg.FilePath, ".zip") {
 		dlg.FilePath += ".zip"
 	}
-	files := lo.SliceToMap(cv.model.List(), func(conf *Conf) (string, string) {
+	files := lo.SliceToMap(exportConfs, func(conf *Conf) (string, string) {
 		return conf.Path, conf.Name() + conf.Data.Ext()
 	})
 	if err := util.ZipFiles(dlg.FilePath, files); err != nil {
 		showError(err, cv.Form())
 	}
+}
+
+// exportableConfs 返回导出 ZIP 时包含的配置，跳过 Lolia 受管配置喵~
+func exportableConfs(confs []*Conf) []*Conf {
+	// 分配只含可导出配置的切片喵~
+	exportable := make([]*Conf, 0, len(confs))
+	// 逐个检查配置来源喵~
+	for _, conf := range confs {
+		// 喵~防御：nil 配置和 Lolia 受管配置不进入导出包喵~
+		if conf == nil || isLoliaManagedConf(conf) {
+			// 跳过不可导出的配置喵~
+			continue
+		}
+		// 追加普通 frp 配置喵~
+		exportable = append(exportable, conf)
+	}
+	// 返回过滤后的配置切片喵~
+	return exportable
 }
 
 func (cv *ConfView) onNATDiscovery() {
@@ -736,10 +753,4 @@ func (cv *ConfView) applyLoliaRestrictions() {
 	cv.lsShareAction.SetEnabled(allowSingleConfigActions)
 	// 应用属性操作可用状态喵~
 	cv.lsPropertiesAction.SetEnabled(allowSingleConfigActions)
-	// 删除整个配置在有选择且不含 Lolia 配置时启用喵~
-	allowDeleteConfig := selectedCount > 0 && !loliaSelected
-	// 应用右键删除配置可用状态喵~
-	cv.lsDeleteAction.SetEnabled(allowDeleteConfig)
-	// 应用工具栏删除配置可用状态喵~
-	cv.tbDeleteAction.SetEnabled(allowDeleteConfig)
 }
