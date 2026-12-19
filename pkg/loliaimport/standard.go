@@ -35,6 +35,8 @@ const (
 	headerDisplayNamePrefix = "# lolia-display-name: "
 	// headerTunnelsPrefix 是保存隧道名列表的注释前缀喵~
 	headerTunnelsPrefix = "# lolia-tunnels: "
+	// headerTunnelDisplayNamesPrefix 是保存隧道名到可读备注映射的注释前缀喵~
+	headerTunnelDisplayNamesPrefix = "# lolia-tunnel-display-names: "
 )
 
 // ManagedMetadata 是从标准 frpc 配置文件头部恢复出的 Lolia 管理信息喵~
@@ -47,6 +49,8 @@ type ManagedMetadata struct {
 	DisplayName string
 	// TunnelNames 是该配置包含的隧道名列表喵~
 	TunnelNames []string
+	// TunnelDisplayNames 是隧道名到可读备注的映射喵~
+	TunnelDisplayNames map[string]string
 }
 
 // WriteStandardTOML 把合并后的配置写成原版 frpc 严格模式可读取的纯标准 TOML 喵~
@@ -139,6 +143,8 @@ func buildManagedHeader(profile *config.ClientConfig) string {
 	displayName := sanitizeHeaderValue(profile.Name())
 	// 清理隧道名列表中的换行喵~
 	tunnelNames := sanitizeHeaderValue(profile.Metas[TunnelsMetadataKey])
+	// 清理隧道备注映射中的换行，保持单行注释喵~
+	tunnelDisplayNames := sanitizeHeaderValue(profile.Metas[TunnelDisplayNamesMetadataKey])
 	// 喵~防御：只有非空字段才写对应注释，避免写入误导性的空元数据喵~
 	if nodeID != "" {
 		// 写入节点 ID 喵~
@@ -158,6 +164,11 @@ func buildManagedHeader(profile *config.ClientConfig) string {
 	if tunnelNames != "" {
 		// 写入隧道名列表喵~
 		header.WriteString(headerTunnelsPrefix + tunnelNames + "\n")
+	}
+	// 喵~防御：备注映射可能为空喵~
+	if tunnelDisplayNames != "" {
+		// 写入隧道名到可读备注的映射喵~
+		header.WriteString(headerTunnelDisplayNamesPrefix + tunnelDisplayNames + "\n")
 	}
 	// 返回完整注释头喵~
 	return header.String()
@@ -256,6 +267,23 @@ func ReadManagedMetadata(path string) (ManagedMetadata, bool, error) {
 			// 继续处理下一行喵~
 			continue
 		}
+		// 解析隧道备注映射字段喵~
+		if strings.HasPrefix(line, headerTunnelDisplayNamesPrefix) {
+			// 取出 JSON 字符串并尝试解码喵~
+			rawDisplayNames := strings.TrimSpace(strings.TrimPrefix(line, headerTunnelDisplayNamesPrefix))
+			// 喵~防御：无效 JSON 不应阻止其他元数据加载喵~
+			if rawDisplayNames != "" {
+				// 准备接收解码后的映射喵~
+				var decodedDisplayNames map[string]string
+				// 喵~防御：解析失败时保持空映射，显示层会回退原始隧道名喵~
+				if json.Unmarshal([]byte(rawDisplayNames), &decodedDisplayNames) == nil {
+					// 保存解码后的映射喵~
+					metadata.TunnelDisplayNames = decodedDisplayNames
+				}
+			}
+			// 继续处理下一行喵~
+			continue
+		}
 	}
 	// 喵~防御：扫描过程中发生 I/O 错误时返回错误喵~
 	if err = scanner.Err(); err != nil {
@@ -306,6 +334,14 @@ func ApplyManagedMetadata(profile *config.ClientConfig, path string) bool {
 			// 保存单隧道来源字段喵~
 			profile.Metas[TunnelMetadataKey] = metadata.TunnelNames[0]
 		}
+	}
+	// 喵~防御：备注映射可能为空，清空旧映射避免显示过期名称喵~
+	if len(metadata.TunnelDisplayNames) > 0 {
+		// 恢复隧道名到可读备注的映射喵~
+		SetManagedTunnelDisplayNames(profile, metadata.TunnelDisplayNames)
+	} else {
+		// 没有映射时删除旧字段，回退原始隧道名喵~
+		delete(profile.Metas, TunnelDisplayNamesMetadataKey)
 	}
 	// 喵~防御：展示名可能为空，回退到节点展示名喵~
 	if metadata.DisplayName != "" {

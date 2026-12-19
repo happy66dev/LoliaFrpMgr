@@ -18,6 +18,8 @@ import (
 
 	// lolia 提供节点与令牌模型喵~
 	"github.com/koho/frpmgr/pkg/lolia"
+	// res 提供项目已有状态图标常量喵~
+	"github.com/koho/frpmgr/pkg/res"
 )
 
 // TestLoliaNodeEligibility 验证只有在线且支持目标协议的节点可用于创建隧道喵~
@@ -481,7 +483,7 @@ func TestLoliaTunnelModelFilterAndSort(t *testing.T) {
 	// 清除筛选以验证排序喵~
 	model.SetFilter(loliaTunnelFilter{})
 	// 按带宽限制升序排列喵~
-	if err := model.Sort(7, walk.SortAscending); err != nil {
+	if err := model.Sort(8, walk.SortAscending); err != nil {
 		// 数值列排序不应返回错误喵~
 		t.Fatalf("隧道带宽升序失败：%v", err)
 	}
@@ -491,7 +493,7 @@ func TestLoliaTunnelModelFilterAndSort(t *testing.T) {
 		t.Fatalf("隧道带宽升序首行 = %+v，ok=%v", firstTunnel, ok)
 	}
 	// 按隧道名降序排列喵~
-	if err := model.Sort(1, walk.SortDescending); err != nil {
+	if err := model.Sort(2, walk.SortDescending); err != nil {
 		// 文本列排序不应返回错误喵~
 		t.Fatalf("隧道名降序失败：%v", err)
 	}
@@ -516,4 +518,249 @@ func TestLoliaTunnelModelFilterAndSort(t *testing.T) {
 func testLoliaFloatPointer(value float64) *float64 {
 	// 返回局部变量地址供可空指标测试使用喵~
 	return &value
+}
+
+// TestLoliaTunnelBadgesAndGrouping 验证综合状态徽标、节点离线优先级和三种分组维度喵~
+func TestLoliaTunnelBadgesAndGrouping(t *testing.T) {
+	// 创建空隧道模型喵~
+	model := newLoliaTunnelModel()
+	// 准备覆盖五种徽标和未知节点的测试隧道喵~
+	model.SetTunnels([]lolia.TunnelSummary{
+		{Name: "local-running", Remark: "本地运行", Type: "tcp", Status: "active", NodeID: 1, NodeName: "上海移动-1"},
+		{Name: "local-stopped", Remark: "本地已导入", Type: "udp", Status: "active", NodeID: 1, NodeName: "上海移动-1"},
+		{Name: "remote-online", Remark: "远端在线", Type: "http", Status: "active", NodeID: 2, NodeName: "日本-1"},
+		{Name: "remote-offline", Remark: "远端离线", Type: "tcp", Status: "inactive", NodeID: 2, NodeName: "日本-1"},
+		{Name: "node-offline", Remark: "节点离线", Type: "tcp", Status: "active", NodeID: 3, NodeName: "离线节点"},
+		{Name: "unknown-node", Remark: "未知节点", Type: "https", Status: "inactive", NodeID: 99, NodeName: "未知节点"},
+	})
+	// 设置本机受管状态和节点在线快照；节点离线优先于本机运行喵~
+	model.SetTunnelContext(map[string]loliaLocalTunnelState{
+		"local-running": loliaLocalTunnelRunning,
+		"local-stopped": loliaLocalTunnelStopped,
+		"node-offline":  loliaLocalTunnelRunning,
+	}, []lolia.Node{
+		{ID: 1, Status: "online"},
+		{ID: 2, Status: "online"},
+		{ID: 3, Status: "offline"},
+	})
+	// 准备每条隧道应显示的徽标文本喵~
+	expectedBadges := map[string]string{
+		"local-running":  "本机正在跑",
+		"local-stopped":  "本机已导入 · 未启动",
+		"remote-online":  "非本机 · 在线",
+		"remote-offline": "非本机 · 离线",
+		"node-offline":   "frp 节点离线",
+		"unknown-node":   "非本机 · 离线",
+	}
+	// 逐行核对徽标和后续列是否仍然对齐喵~
+	for rowIndex := 0; rowIndex < model.RowCount(); rowIndex++ {
+		// 取得当前展示行喵~
+		row := model.RowAt(rowIndex)
+		// 喵~防御：初始不分组时不应出现分组标题行喵~
+		if row == nil || row.isGroup {
+			// 初始行必须是真实隧道喵~
+			t.Fatalf("初始第 %d 行不是真实隧道：%#v", rowIndex, row)
+		}
+		// 核对第一列徽标文本喵~
+		if got := model.Value(rowIndex, 0); got != expectedBadges[row.Summary.Name] {
+			// 徽标判定错误会影响用户判断本机和远端状态喵~
+			t.Fatalf("隧道 %q 徽标 = %v，期望 %q", row.Summary.Name, got, expectedBadges[row.Summary.Name])
+		}
+		// 核对徽标列之后的第一条数据仍是备注喵~
+		if got := model.Value(rowIndex, 1); got != row.Summary.Remark {
+			// 列索引错位会让徽标后面的字段全部显示错误喵~
+			t.Fatalf("隧道 %q 备注列 = %v，期望 %q", row.Summary.Name, got, row.Summary.Remark)
+		}
+	}
+	// 搜索徽标文本应能命中对应隧道喵~
+	model.SetFilter(loliaTunnelFilter{Query: "本机正在跑"})
+	// 只有一个本机正在跑的隧道（节点离线那条应归为节点离线）喵~
+	if model.RowCount() != 1 {
+		// 徽标文本未进入搜索会降低筛选能力喵~
+		t.Fatalf("搜索本机正在跑的行数 = %d，期望 1", model.RowCount())
+	}
+	// 清除搜索后继续验证分组喵~
+	model.SetFilter(loliaTunnelFilter{})
+	// 按状态分组，应得到五个状态分组和六条真实隧道喵~
+	model.SetGroupBy("status")
+	// 核对总行数包含五条分组标题行喵~
+	if model.RowCount() != 11 {
+		// 分组标题行数量错误会影响后续选择和操作喵~
+		t.Fatalf("按状态分组总行数 = %d，期望 11", model.RowCount())
+	}
+	// 准备五个状态分组的预期顺序和数量文本喵~
+	expectedStatusGroups := []string{
+		"状态：本机正在跑（1）",
+		"状态：本机已导入 · 未启动（1）",
+		"状态：非本机 · 在线（1）",
+		"状态：非本机 · 离线（2）",
+		"状态：frp 节点离线（1）",
+	}
+	// 收集实际分组标题喵~
+	actualStatusGroups := make([]string, 0)
+	// 逐行寻找分组标题行喵~
+	for rowIndex := 0; rowIndex < model.RowCount(); rowIndex++ {
+		// 取得当前展示行喵~
+		row := model.RowAt(rowIndex)
+		// 只收集分组标题行喵~
+		if row != nil && row.isGroup {
+			// 记录分组标题文本喵~
+			actualStatusGroups = append(actualStatusGroups, row.groupTitle)
+		}
+	}
+	// 核对状态分组顺序和数量喵~
+	if strings.Join(actualStatusGroups, "|") != strings.Join(expectedStatusGroups, "|") {
+		// 状态分组顺序应和用户列出的状态顺序一致喵~
+		t.Fatalf("状态分组 = %#v，期望 %#v", actualStatusGroups, expectedStatusGroups)
+	}
+	// 分组标题行不能被当作真实隧道喵~
+	if _, ok := model.TunnelAt(0); ok {
+		// 允许分组标题行参与编辑删除会造成误操作喵~
+		t.Fatalf("分组标题行不应返回真实隧道")
+	}
+	// 按协议分组，应得到 TCP、UDP、HTTP、HTTPS 四个分组喵~
+	model.SetGroupBy("protocol")
+	// 核对协议分组总行数喵~
+	if model.RowCount() != 10 {
+		// 协议分组标题行数量错误喵~
+		t.Fatalf("按协议分组总行数 = %d，期望 10", model.RowCount())
+	}
+	// 收集协议分组标题喵~
+	actualProtocolGroups := make([]string, 0)
+	// 逐行寻找协议分组标题行喵~
+	for rowIndex := 0; rowIndex < model.RowCount(); rowIndex++ {
+		// 取得当前展示行喵~
+		row := model.RowAt(rowIndex)
+		// 只收集分组标题行喵~
+		if row != nil && row.isGroup {
+			// 记录分组标题文本喵~
+			actualProtocolGroups = append(actualProtocolGroups, row.groupTitle)
+		}
+	}
+	// 准备协议分组按筛选顺序排列的预期文本喵~
+	expectedProtocolGroups := []string{"协议：TCP（3）", "协议：UDP（1）", "协议：HTTP（1）", "协议：HTTPS（1）"}
+	// 核对协议分组顺序和数量喵~
+	if strings.Join(actualProtocolGroups, "|") != strings.Join(expectedProtocolGroups, "|") {
+		// 协议分组应按常用协议顺序展示喵~
+		t.Fatalf("协议分组 = %#v，期望 %#v", actualProtocolGroups, expectedProtocolGroups)
+	}
+	// 按节点分组，应得到四个节点分组喵~
+	model.SetGroupBy("node")
+	// 核对节点分组总行数喵~
+	if model.RowCount() != 10 {
+		// 节点分组标题行数量错误喵~
+		t.Fatalf("按节点分组总行数 = %d，期望 10", model.RowCount())
+	}
+	// 清空分组后应恢复六条真实隧道喵~
+	model.SetGroupBy("")
+	// 核对不分组行数喵~
+	if model.RowCount() != 6 {
+		// 清空分组后不应残留标题行喵~
+		t.Fatalf("清空分组后行数 = %d，期望 6", model.RowCount())
+	}
+}
+
+// TestLoliaTunnelProtocolFilters 验证 TCP、UDP、HTTP、HTTPS 协议筛选都能生效喵~
+func TestLoliaTunnelProtocolFilters(t *testing.T) {
+	// 创建空隧道模型喵~
+	model := newLoliaTunnelModel()
+	// 准备四种协议的测试隧道喵~
+	model.SetTunnels([]lolia.TunnelSummary{
+		{Name: "tcp-tunnel", Type: "tcp"},
+		{Name: "udp-tunnel", Type: "udp"},
+		{Name: "http-tunnel", Type: "http"},
+		{Name: "https-tunnel", Type: "https"},
+	})
+	// 逐个检查四种协议的筛选结果喵~
+	for _, protocol := range []string{"tcp", "udp", "http", "https"} {
+		// 设置当前协议筛选条件喵~
+		model.SetFilter(loliaTunnelFilter{TunnelType: protocol})
+		// 每种协议应只留下对应隧道喵~
+		if model.RowCount() != 1 {
+			// 协议筛选数量错误喵~
+			t.Fatalf("协议 %q 筛选行数 = %d，期望 1", protocol, model.RowCount())
+		}
+		// 取得唯一结果喵~
+		tunnel, ok := model.TunnelAt(0)
+		// 核对结果协议匹配且类型正确喵~
+		if !ok || !strings.EqualFold(tunnel.Type, protocol) {
+			// 协议筛选返回了错误隧道喵~
+			t.Fatalf("协议 %q 筛选结果 = %+v，ok=%v", protocol, tunnel, ok)
+		}
+	}
+	// 清除筛选后应恢复全部四条隧道喵~
+	model.SetFilter(loliaTunnelFilter{})
+	// 核对清除筛选后的行数喵~
+	if model.RowCount() != 4 {
+		// 清除筛选不应丢失隧道喵~
+		t.Fatalf("清除协议筛选后行数 = %d，期望 4", model.RowCount())
+	}
+}
+
+// TestLoliaTunnelBadgeIcons 验证五种综合状态徽标分别使用项目已有且互不重复的图标喵~
+func TestLoliaTunnelBadgeIcons(t *testing.T) {
+	// 准备每种徽标应使用的已有图标喵~
+	expectedIcons := map[loliaTunnelBadge]res.Icon{
+		loliaTunnelBadgeLocalRunning:    res.IconStateRunning,
+		loliaTunnelBadgeLocalStopped:    res.IconStateStopped,
+		loliaTunnelBadgeNonLocalOnline:  res.IconRemote,
+		loliaTunnelBadgeNonLocalOffline: res.IconDisable,
+		loliaTunnelBadgeNodeOffline:     res.IconProxyError,
+	}
+	// 逐个核对徽标图标映射喵~
+	for badge, expectedIcon := range expectedIcons {
+		// 取得当前徽标对应的图标喵~
+		if got := loliaTunnelBadgeIcon(badge); got != expectedIcon {
+			// 图标映射错误会让用户混淆不同状态喵~
+			t.Fatalf("徽标 %q 图标 = %+v，期望 %+v", badge.Title(), got, expectedIcon)
+		}
+	}
+	// 喵~防御：未知徽标应回退到信息图标而不是空图标喵~
+	if got := loliaTunnelBadgeIcon(loliaTunnelBadge(99)); got != res.IconInfo {
+		// 未知徽标缺少图标会导致单元格空白喵~
+		t.Fatalf("未知徽标图标 = %+v，期望 %+v", got, res.IconInfo)
+	}
+}
+
+// TestLoliaNodeStatusBadgeText 验证节点状态列的 √/× 徽标文字和未知状态回退喵~
+func TestLoliaNodeStatusBadgeText(t *testing.T) {
+	// 准备覆盖在线、已认证、离线、空值与未知状态的用例喵~
+	testCases := []struct {
+		status string
+		want   string
+	}{
+		{"online", "√ 在线"},
+		{"authenticated", "√ 在线（已认证）"},
+		{"ONLINE", "√ 在线"},
+		{"offline", "× 离线"},
+		{"", "—"},
+		{"maintenance", "maintenance"},
+	}
+	// 逐个核对徽标文字喵~
+	for _, testCase := range testCases {
+		// 取得当前状态对应的节点徽标文字喵~
+		if got := loliaNodeStatusBadgeText(testCase.status); got != testCase.want {
+			// 徽标文字不对会影响用户快速识别节点状态喵~
+			t.Fatalf("节点状态 %q 徽标文字 = %q，期望 %q", testCase.status, got, testCase.want)
+		}
+	}
+	// 纯状态文本保持原样，供排序与搜索使用喵~
+	if got := loliaNodeStatusText("online"); got != "在线" {
+		// 排序文本不应带入徽标符号喵~
+		t.Fatalf("节点状态纯文本 = %q，期望 %q", got, "在线")
+	}
+	// 创建节点模型并放入一条离线节点验证 Value 集成喵~
+	model := newLoliaNodeModel()
+	// 设置离线节点，确认状态列确实返回 × 徽标喵~
+	model.SetNodes([]lolia.Node{{ID: 1, Name: "alpha", Status: "offline"}})
+	// 取得唯一一行的状态单元格文本喵~
+	if got := model.Value(0, 2); got != "× 离线" {
+		// 状态列没有走徽标文字会导致界面与单元测试不一致喵~
+		t.Fatalf("节点状态列 Value = %v，期望 %q", got, "× 离线")
+	}
+	// 喵~防御：越界行应返回空字符串而不是 panic 喵~
+	if got := model.Value(99, 2); got != "" {
+		// 越界行返回非空值会误导表格绘制喵~
+		t.Fatalf("越界节点行 Value = %v，期望空字符串", got)
+	}
 }

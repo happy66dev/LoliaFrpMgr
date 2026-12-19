@@ -274,7 +274,7 @@ func (pv *ProxyView) createProxyTable() TableView {
 		Name:     "proxy",
 		AssignTo: &pv.table,
 		Columns: []TableViewColumn{
-			{Title: i18n.Sprintf("Name"), DataMember: "Name", Width: 100},
+			{Title: i18n.Sprintf("Name"), DataMember: "DisplayName", Width: 100},
 			{Title: i18n.Sprintf("Type"), DataMember: "Type", Width: 56},
 			{Title: i18n.Sprintf("Local Address"), DataMember: "DisplayLocalIP", Width: 110},
 			{Title: i18n.Sprintf("Local Port"), DataMember: "DisplayLocalPort"},

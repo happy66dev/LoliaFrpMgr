@@ -257,6 +257,18 @@ func TestBuildNodeProfileMergesSameNodeTunnels(t *testing.T) {
 		// 多隧道配置应只记录节点和隧道列表喵~
 		t.Fatalf("多隧道配置不应写入单隧道元数据")
 	}
+	// 核对两条隧道的可读备注映射已写入元数据喵~
+	displayNames := ManagedTunnelDisplayNames(profile)
+	if displayNames[firstTunnelName] != "SSH" || displayNames[secondTunnelName] != "DNS" {
+		// 备注映射缺失会让配置页只能显示服务器下发的代理名喵~
+		t.Fatalf("隧道备注映射 = %#v", displayNames)
+	}
+	// 核对受管隧道名列表保持用户选择顺序喵~
+	managedTunnelNames := ManagedTunnelNames(profile)
+	if len(managedTunnelNames) != 2 || managedTunnelNames[0] != firstTunnelName || managedTunnelNames[1] != secondTunnelName {
+		// 顺序错误会让配置页和状态徽标对应错隧道喵~
+		t.Fatalf("ManagedTunnelNames = %#v", managedTunnelNames)
+	}
 	// 生成稳定的节点级配置文件名喵~
 	fileName, err := NodeProfileFileName(12)
 	// 喵~防御：合法节点 ID 应能生成文件名喵~
@@ -364,6 +376,12 @@ func TestBuildNodeProfileMergesSameNodeTunnels(t *testing.T) {
 	if !IsManagedNodeProfile(reloadedProfile, 12) {
 		// 节点来源未恢复会破坏幂等同步喵~
 		t.Fatalf("恢复后的节点元数据缺失：%#v", reloadedProfile.Metas)
+	}
+	// 核对可读备注映射也能从注释头恢复喵~
+	reloadedDisplayNames := ManagedTunnelDisplayNames(reloadedProfile)
+	if reloadedDisplayNames[firstTunnelName] != "SSH" || reloadedDisplayNames[secondTunnelName] != "DNS" {
+		// 备注映射未恢复会让重载后的配置页又显示原始代理名喵~
+		t.Fatalf("恢复后的隧道备注映射 = %#v", reloadedDisplayNames)
 	}
 }
 
@@ -510,5 +528,54 @@ func TestIsManagedProfile(t *testing.T) {
 	if IsManagedProfile(managedProfile, "other-tunnel") {
 		// 来源不一致必须拒绝覆盖喵~
 		t.Fatalf("不同隧道不应判定为托管")
+	}
+}
+
+// TestManagedTunnelMetadataHelpers 验证隧道名列表和可读备注映射的边界处理喵~
+func TestManagedTunnelMetadataHelpers(t *testing.T) {
+	// 核对 nil 配置不会 panic 且返回空结果喵~
+	if names := ManagedTunnelNames(nil); len(names) != 0 {
+		// nil 配置不应产生隧道名喵~
+		t.Fatalf("nil 配置的隧道名 = %#v", names)
+	}
+	// 核对 nil 配置的备注映射为空喵~
+	if displayNames := ManagedTunnelDisplayNames(nil); len(displayNames) != 0 {
+		// nil 配置不应产生备注映射喵~
+		t.Fatalf("nil 配置的备注映射 = %#v", displayNames)
+	}
+	// 构造只有旧单隧道来源字段的配置喵~
+	legacyProfile := &config.ClientConfig{}
+	// 初始化旧字段元数据喵~
+	legacyProfile.Metas = map[string]string{TunnelMetadataKey: "  legacy-tunnel  "}
+	// 核对旧字段回退逻辑能返回清理后的隧道名喵~
+	if names := ManagedTunnelNames(legacyProfile); len(names) != 1 || names[0] != "legacy-tunnel" {
+		// 旧配置升级后仍应能计算本地状态喵~
+		t.Fatalf("旧配置隧道名 = %#v", names)
+	}
+	// 构造包含空白和重复名称的列表元数据喵~
+	legacyProfile.Metas[TunnelsMetadataKey] = " first-tunnel, ,first-tunnel,second-tunnel "
+	// 核对列表会去空、去重并保持顺序喵~
+	if names := ManagedTunnelNames(legacyProfile); len(names) != 2 || names[0] != "first-tunnel" || names[1] != "second-tunnel" {
+		// 重复或空名称会导致状态计数和映射不稳定喵~
+		t.Fatalf("去重后的隧道名 = %#v", names)
+	}
+	// 写入损坏的备注 JSON，确认不会 panic 或返回不可信名称喵~
+	legacyProfile.Metas[TunnelDisplayNamesMetadataKey] = "{broken-json"
+	if displayNames := ManagedTunnelDisplayNames(legacyProfile); len(displayNames) != 0 {
+		// 损坏的映射必须回退到原始隧道名喵~
+		t.Fatalf("损坏备注映射 = %#v", displayNames)
+	}
+	// 写入包含空键和空白备注的映射，确认会被清理喵~
+	SetManagedTunnelDisplayNames(legacyProfile, map[string]string{"": "空键", "first-tunnel": "   ", "second-tunnel": " 第二隧道 "})
+	displayNames := ManagedTunnelDisplayNames(legacyProfile)
+	if len(displayNames) != 1 || displayNames["second-tunnel"] != "第二隧道" {
+		// 无效项不应污染显示名称喵~
+		t.Fatalf("清理后的备注映射 = %#v", displayNames)
+	}
+	// 写入空映射，确认旧备注映射会被清除喵~
+	SetManagedTunnelDisplayNames(legacyProfile, nil)
+	if _, exists := legacyProfile.Metas[TunnelDisplayNamesMetadataKey]; exists {
+		// 清除旧映射可避免备注改名后继续显示过期名称喵~
+		t.Fatalf("空映射应删除旧备注元数据")
 	}
 }
