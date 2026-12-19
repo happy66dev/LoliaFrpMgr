@@ -62,7 +62,7 @@ jobs:
         run: |
           $buildDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
           $ldflags = "-H windowsgui -s -w -X github.com/koho/frpmgr/pkg/version.BuildDate=$buildDate"
-          go build -trimpath -tags noweb -ldflags=$ldflags -o dist/LoliaFrpMgr.exe ./cmd/frpmgr
+          go build -trimpath -tags noweb "-ldflags=$ldflags" -o dist/LoliaFrpMgr.exe ./cmd/frpmgr
           if ($LASTEXITCODE -ne 0) { throw 'go build failed' }
           Compress-Archive -Path dist/LoliaFrpMgr.exe -DestinationPath dist/LoliaFrpMgr-windows-amd64.zip -Force
           $hash = (Get-FileHash dist/LoliaFrpMgr-windows-amd64.zip -Algorithm SHA256).Hash.ToLower()
