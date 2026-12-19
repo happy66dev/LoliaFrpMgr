@@ -46,6 +46,12 @@ var loliaTunnelFilterValues = []string{"", "tcp", "udp", "http", "https"}
 // loliaTunnelFilterTitles 是隧道类型标签显示文本，与内部值顺序一致喵~
 var loliaTunnelFilterTitles = []any{"全部类型", "TCP", "UDP", "HTTP", "HTTPS"}
 
+// loliaTunnelGroupValues 是隧道分组维度的内部值，首项表示不分组喵~
+var loliaTunnelGroupValues = []string{"", "node", "status", "protocol"}
+
+// loliaTunnelGroupTitles 是隧道分组维度显示文本，与内部值顺序一致喵~
+var loliaTunnelGroupTitles = []any{"不分组", "按节点", "按状态", "按协议"}
+
 // LoliaPage 是主窗口内的原生 Lolia 账号、节点与隧道管理页喵~
 type LoliaPage struct {
 	// TabPage 让页面直接嵌入现有主窗口 TabWidget 喵~
@@ -101,6 +107,8 @@ type LoliaPage struct {
 	tunnelOnlineOnlyCheck *walk.CheckBox
 	// tunnelTypeCombo 选择隧道协议类型标签，首项表示全部类型喵~
 	tunnelTypeCombo *walk.ComboBox
+	// tunnelGroupCombo 选择隧道分组维度，首项表示不分组喵~
+	tunnelGroupCombo *walk.ComboBox
 
 	// nodeTable 是原生节点列表控件喵~
 	nodeTable *walk.TableView
@@ -295,6 +303,8 @@ func (lp *LoliaPage) onTunnelFilterChanged() {
 		// 协议类型标签读取下拉框当前选中值，空字符串表示全部类型喵~
 		TunnelType: lp.selectedTunnelTypeFilter(),
 	})
+	// 保持当前分组选择与隧道模型一致喵~
+	lp.tunnelModel.SetGroupBy(lp.selectedTunnelGroup())
 	// 筛选后选中行可能变化，重新计算按钮状态喵~
 	lp.updateActionStates()
 }
@@ -333,6 +343,129 @@ func (lp *LoliaPage) selectedTunnelTypeFilter() string {
 	}
 	// 返回与索引对应的内部协议值喵~
 	return loliaTunnelFilterValues[selectedIndex]
+}
+
+// selectedTunnelGroup 返回隧道分组下拉框当前选中的分组维度喵~
+func (lp *LoliaPage) selectedTunnelGroup() string {
+	// 喵~防御：分组下拉框尚未创建时不读取当前索引喵~
+	if lp.tunnelGroupCombo == nil {
+		// 返回空字符串表示不分组喵~
+		return ""
+	}
+	// 读取分组下拉框当前索引喵~
+	selectedIndex := lp.tunnelGroupCombo.CurrentIndex()
+	// 喵~防御：索引越界或尚未选择时回退到不分组喵~
+	if selectedIndex < 0 || selectedIndex >= len(loliaTunnelGroupValues) {
+		// 返回空字符串表示不分组喵~
+		return ""
+	}
+	// 返回与索引对应的分组维度值喵~
+	return loliaTunnelGroupValues[selectedIndex]
+}
+
+// onTunnelGroupChanged 在隧道分组维度变化时刷新表格喵~
+func (lp *LoliaPage) onTunnelGroupChanged() {
+	// 喵~防御：分组控件或模型尚未创建时不处理事件喵~
+	if lp.tunnelModel == nil || lp.tunnelGroupCombo == nil {
+		// 直接返回喵~
+		return
+	}
+	// 把当前分组维度交给隧道模型喵~
+	lp.tunnelModel.SetGroupBy(lp.selectedTunnelGroup())
+	// 分组变化后选中行可能变化，重新计算按钮状态喵~
+	lp.updateActionStates()
+}
+
+// styleNodeCell 为节点表的状态列设置 √/× 徽标文字颜色喵~
+func (lp *LoliaPage) styleNodeCell(style *walk.CellStyle) {
+	// 喵~防御：节点模型或样式参数缺失时不处理喵~
+	if lp.nodeModel == nil || style == nil {
+		// 保持默认样式喵~
+		return
+	}
+	// 只有第三列是节点状态徽标列喵~
+	if style.Col() != 2 {
+		// 其他列保持普通单元格样式喵~
+		return
+	}
+	// 取得当前绘制行对应的节点喵~
+	node, ok := lp.nodeModel.NodeAt(style.Row())
+	// 喵~防御：索引失效时保持默认样式喵~
+	if !ok {
+		// 返回等待下一行绘制喵~
+		return
+	}
+	// 按节点状态选择徽标文字色，不设置背景色喵~
+	switch strings.ToLower(strings.TrimSpace(node.Status)) {
+	case "online", "authenticated":
+		// 在线节点的 √ 徽标使用绿色文字喵~
+		style.TextColor = walk.RGB(27, 94, 32)
+	case "offline":
+		// 离线节点的 × 徽标使用红色文字喵~
+		style.TextColor = walk.RGB(183, 28, 28)
+	}
+}
+
+// styleTunnelCell 为隧道表的综合状态徽标列和分组标题行设置样式喵~
+func (lp *LoliaPage) styleTunnelCell(style *walk.CellStyle) {
+	// 喵~防御：模型尚未创建时无法取得对应行喵~
+	if lp.tunnelModel == nil || style == nil {
+		// 直接返回让表格使用默认样式喵~
+		return
+	}
+	// 取得当前绘制行喵~
+	row := lp.tunnelModel.RowAt(style.Row())
+	// 喵~防御：索引失效时直接跳过样式处理喵~
+	if row == nil {
+		// 返回等待下一行绘制喵~
+		return
+	}
+	// 分组标题行使用系统灰底和深蓝文字，和真实隧道区分喵~
+	if row.isGroup {
+		// 为整个分组标题行设置背景色喵~
+		style.BackgroundColor = res.ColorGrayBG
+		// 为分组标题文字设置颜色喵~
+		style.TextColor = res.ColorDarkBlue
+		// 返回避免覆盖其他列样式喵~
+		return
+	}
+	// 只有第一列是综合状态徽标列喵~
+	if style.Col() != 0 {
+		// 其他列保持普通单元格样式喵~
+		return
+	}
+	// 只取徽标文字色，不再设置底色，让“标记”列保持默认白底喵~
+	style.TextColor = loliaTunnelBadgeTextColor(row.Badge)
+	// 使用项目已有图标作为状态徽标，和文字一起展示喵~
+	if icon := loadIcon(loliaTunnelBadgeIcon(row.Badge), 16); icon != nil {
+		// 把已有图标放入标记单元格喵~
+		style.Image = icon
+	}
+}
+
+// loliaTunnelBadgeIcon 返回隧道综合状态徽标对应的现有图标喵~
+func loliaTunnelBadgeIcon(badge loliaTunnelBadge) res.Icon {
+	// 按徽标语义选择项目中已有的状态图标喵~
+	switch badge {
+	case loliaTunnelBadgeLocalRunning:
+		// 本机正在跑使用运行状态图标喵~
+		return res.IconStateRunning
+	case loliaTunnelBadgeLocalStopped:
+		// 本机已导入未启动使用停止状态图标喵~
+		return res.IconStateStopped
+	case loliaTunnelBadgeNonLocalOnline:
+		// 非本机在线使用远程图标喵~
+		return res.IconRemote
+	case loliaTunnelBadgeNonLocalOffline:
+		// 非本机离线使用禁用图标喵~
+		return res.IconDisable
+	case loliaTunnelBadgeNodeOffline:
+		// frp 节点离线使用代理错误图标喵~
+		return res.IconProxyError
+	default:
+		// 喵~防御：未知徽标使用信息图标而不是空图标喵~
+		return res.IconInfo
+	}
 }
 
 // refreshNodeRegionChoices 根据最新节点快照重建地区标签选项并尽量保持原选择喵~
@@ -553,7 +686,7 @@ func (lp *LoliaPage) nodePanelView() Composite {
 							// 弹性空白把排序提示推到右侧喵~
 							HSpacer{},
 							// 提醒用户可以通过列头切换排序喵~
-							Label{Text: "点击列头可排序"},
+							Label{Text: "点击列头排序 · 拖动列头调整顺序"},
 						},
 					},
 					// 标签行放在线、实名、大流量和地区条件喵~
@@ -624,8 +757,10 @@ func (lp *LoliaPage) nodePanelView() Composite {
 				Model: lp.nodeModel,
 				// 节点表只允许单选，创建时选择一个节点喵~
 				MultiSelection: false,
-				// 禁用列拖拽重排，只保留点击列头排序喵~
-				ColumnsOrderable: false,
+				// 为节点“状态”列设置 √/× 徽标文字颜色喵~
+				StyleCell: lp.styleNodeCell,
+				// 允许拖拽列头调整显示顺序，同时保留点击列头排序喵~
+				ColumnsOrderable: true,
 				// 最后一列拉伸填满可用宽度喵~
 				LastColumnStretched: true,
 				// 列顺序与 loliaNodeModel.Value 的列号一致喵~
@@ -732,7 +867,7 @@ func (lp *LoliaPage) tunnelPanelView() Composite {
 							// 弹性空白把排序提示推到右侧喵~
 							HSpacer{},
 							// 提醒用户可以通过列头切换排序喵~
-							Label{Text: "点击列头可排序"},
+							Label{Text: "点击列头排序 · 拖动列头调整顺序"},
 						},
 					},
 					// 标签行放在线标签和协议类型标签喵~
@@ -767,6 +902,21 @@ func (lp *LoliaPage) tunnelPanelView() Composite {
 								// 切换类型时立即刷新隧道表喵~
 								OnCurrentIndexChanged: lp.onTunnelFilterChanged,
 							},
+							// 分组标签标题喵~
+							Label{Text: "分组:"},
+							// 分组下拉框按节点、状态或协议展示分组标题行喵~
+							ComboBox{
+								// 保存分组下拉框引用，供读取当前分组维度使用喵~
+								AssignTo: &lp.tunnelGroupCombo,
+								// 值使用模型分组键，显示使用中性中文标题喵~
+								Model:         NewListModel(loliaTunnelGroupValues, loliaTunnelGroupTitles...),
+								DisplayMember: "Title",
+								BindingMember: "Value",
+								// 给分组标题留出足够宽度喵~
+								MinSize: Size{Width: 110},
+								// 切换分组维度时立即刷新隧道表喵~
+								OnCurrentIndexChanged: lp.onTunnelGroupChanged,
+							},
 							// 弹性空白把标签行剩余空间留在右侧喵~
 							HSpacer{},
 						},
@@ -787,12 +937,16 @@ func (lp *LoliaPage) tunnelPanelView() Composite {
 				Model: lp.tunnelModel,
 				// 支持 Ctrl/Shift 多选隧道喵~
 				MultiSelection: true,
-				// 禁用列拖拽重排，只保留点击列头排序喵~
-				ColumnsOrderable: false,
+				// 允许拖拽列头调整显示顺序，同时保留点击列头排序喵~
+				ColumnsOrderable: true,
 				// 最后一列拉伸填满可用宽度喵~
 				LastColumnStretched: true,
+				// 为标记列设置图标与文字色（不设底色），并让分组标题行更易识别喵~
+				StyleCell: lp.styleTunnelCell,
 				// 列顺序与 loliaTunnelModel.Value 一致喵~
 				Columns: []TableViewColumn{
+					// 综合状态徽标喵~
+					{Title: "标记", Width: 165},
 					// 用户备注喵~
 					{Title: "备注", Width: 150},
 					// 完整隧道名喵~
@@ -827,6 +981,8 @@ func (lp *LoliaPage) OnCreate() {
 	lp.tokenKindCombo.SetCurrentIndex(0)
 	// 隧道类型标签默认显示全部类型喵~
 	lp.tunnelTypeCombo.SetCurrentIndex(0)
+	// 隧道分组默认显示不分组喵~
+	lp.tunnelGroupCombo.SetCurrentIndex(0)
 	// 节点地区标签默认显示全部区域喵~
 	lp.nodeRegionCombo.SetCurrentIndex(0)
 	// 默认选中左侧“用户信息”导航项喵~
@@ -839,10 +995,17 @@ func (lp *LoliaPage) OnCreate() {
 	lp.nodeTable.CurrentIndexChanged().Attach(lp.updateActionStates)
 	// 隧道多选变化时更新删除、启动与停止按钮喵~
 	lp.tunnelTable.SelectedIndexesChanged().Attach(lp.updateActionStates)
+	// 配置服务状态变化时刷新隧道状态徽标喵~
+	if lp.confPage != nil && lp.confPage.confView != nil && lp.confPage.confView.model != nil {
+		// 监听配置列表的服务状态变化喵~
+		lp.confPage.confView.model.StateChanged().Attach(lp.refreshTunnelBadges)
+	}
 	// 恢复本机加密会话喵~
 	lp.loadSession()
 	// 根据登录态初始化按钮可用状态喵~
 	lp.updateActionStates()
+	// 使用当前本机配置和节点快照初始化隧道状态徽标喵~
+	lp.refreshTunnelBadges()
 	// 已有会话时自动刷新账号、节点与隧道喵~
 	if lp.client.HasToken() {
 		// 调用异步刷新入口喵~
@@ -1067,6 +1230,125 @@ func (lp *LoliaPage) clearData() {
 	lp.updateActionStates()
 }
 
+// buildLocalTunnelStates 根据本机受管配置和 Windows 服务状态构建本机隧道状态表喵~
+func (lp *LoliaPage) buildLocalTunnelStates() map[string]loliaLocalTunnelState {
+	// 准备隧道名到本机状态的映射喵~
+	localStates := make(map[string]loliaLocalTunnelState)
+	// 遍历当前全部 frpmgr 配置喵~
+	for _, conf := range getConfList() {
+		// 喵~防御：跳过 nil 配置或普通 frp 配置喵~
+		if conf == nil || conf.Data == nil || !loliaimport.IsManagedLoliaProfile(conf.Data) {
+			// 只处理 Lolia 受管配置喵~
+			continue
+		}
+		// 默认认为已导入的配置尚未启动喵~
+		localState := loliaLocalTunnelStopped
+		// 只有 Windows 服务明确处于运行状态才标记为正在跑喵~
+		if conf.State == consts.ConfigStateStarted {
+			// 保存正在运行的本机状态喵~
+			localState = loliaLocalTunnelRunning
+		}
+		// 逐个读取该节点配置包含的隧道名喵~
+		for _, tunnelName := range loliaimport.ManagedTunnelNames(conf.Data) {
+			// 取得已有状态，缺失时为零值表示本机未导入喵~
+			existingState := localStates[tunnelName]
+			// 运行状态优先，未运行时只要本机有配置就保留已导入未启动喵~
+			if localState == loliaLocalTunnelRunning || existingState == loliaLocalTunnelAbsent {
+				// 保存当前隧道的本机状态喵~
+				localStates[tunnelName] = localState
+			}
+		}
+	}
+	// 返回本机状态映射喵~
+	return localStates
+}
+
+// refreshTunnelBadges 根据本机配置和节点快照刷新隧道状态徽标喵~
+func (lp *LoliaPage) refreshTunnelBadges() {
+	// 喵~防御：模型尚未创建或页面已关闭时不更新表格喵~
+	if lp.tunnelModel == nil || lp.isClosed() {
+		// 直接返回喵~
+		return
+	}
+	// 把最新本机状态和节点快照交给隧道模型喵~
+	lp.tunnelModel.SetTunnelContext(lp.buildLocalTunnelStates(), lp.nodes)
+}
+
+// applyTunnelDisplayNamesToManagedConfigs 用最新 Lolia 列表补全本机受管配置的显示备注喵~
+func (lp *LoliaPage) applyTunnelDisplayNamesToManagedConfigs() {
+	// 喵~防御：没有隧道列表时保留已有显示名喵~
+	if len(lp.tunnels) == 0 {
+		// 直接返回等待下一次刷新喵~
+		return
+	}
+	// 建立隧道名到可读备注的映射喵~
+	remarks := make(map[string]string)
+	// 逐个读取当前隧道列表的备注喵~
+	for _, tunnel := range lp.tunnels {
+		// 清理备注两侧空白喵~
+		remark := strings.TrimSpace(tunnel.Remark)
+		// 喵~防御：空备注不覆盖已有映射，显示层会回退原始隧道名喵~
+		if remark == "" || strings.TrimSpace(tunnel.Name) == "" {
+			// 跳过空项喵~
+			continue
+		}
+		// 保存隧道名到备注的映射喵~
+		remarks[tunnel.Name] = remark
+	}
+	// 喵~防御：没有任何可读备注时不需要更新配置喵~
+	if len(remarks) == 0 {
+		// 直接返回喵~
+		return
+	}
+	// 记录当前配置是否发生了显示名更新喵~
+	currentChanged := false
+	// 取得配置页当前选中的配置，便于按需刷新代理表喵~
+	currentConf := getCurrentConf()
+	// 遍历全部受管配置喵~
+	for _, conf := range getConfList() {
+		// 喵~防御：跳过 nil 配置或普通 frp 配置喵~
+		if conf == nil || conf.Data == nil || !loliaimport.IsManagedLoliaProfile(conf.Data) {
+			// 只处理 Lolia 受管配置喵~
+			continue
+		}
+		// 先复制已有备注映射，避免刷新时丢失未出现在当前列表的隧道备注喵~
+		mergedDisplayNames := loliaimport.ManagedTunnelDisplayNames(conf.Data)
+		// 记录当前配置的显示名是否发生变化喵~
+		changed := false
+		// 逐个检查该配置包含的隧道喵~
+		for _, tunnelName := range loliaimport.ManagedTunnelNames(conf.Data) {
+			// 取得最新 Lolia 备注喵~
+			remark := remarks[tunnelName]
+			// 喵~防御：列表中没有备注时保留旧值喵~
+			if remark == "" || mergedDisplayNames[tunnelName] == remark {
+				// 跳过未变化项喵~
+				continue
+			}
+			// 更新可读备注映射喵~
+			mergedDisplayNames[tunnelName] = remark
+			// 标记该配置的显示名已变化喵~
+			changed = true
+		}
+		// 喵~防御：没有变化时不重写元数据或刷新表格喵~
+		if !changed {
+			// 继续处理下一份配置喵~
+			continue
+		}
+		// 把更新后的备注映射写回内存元数据喵~
+		loliaimport.SetManagedTunnelDisplayNames(conf.Data, mergedDisplayNames)
+		// 当前选中的配置发生变化时记录需要刷新代理表喵~
+		if conf == currentConf {
+			// 标记当前配置已更新喵~
+			currentChanged = true
+		}
+	}
+	// 当前配置的显示名变化时重新创建代理表模型喵~
+	if currentChanged && lp.confPage != nil && lp.confPage.detailView != nil && lp.confPage.detailView.proxyView != nil {
+		// 重新读取配置的显示名并刷新代理表喵~
+		lp.confPage.detailView.proxyView.Invalidate()
+	}
+}
+
 // refreshAll 异步刷新账号信息、节点列表和隧道列表喵~
 func (lp *LoliaPage) refreshAll() {
 	// 喵~防御：没有令牌时不能调用需要鉴权的 API 喵~
@@ -1140,6 +1422,10 @@ func (lp *LoliaPage) refreshAll() {
 				// 更新隧道表格喵~
 				lp.tunnelModel.SetTunnels(tunnels)
 			}
+			// 根据最新本机配置和节点快照刷新隧道状态徽标喵~
+			lp.refreshTunnelBadges()
+			// 用最新 Lolia 备注补全受管配置的显示名喵~
+			lp.applyTunnelDisplayNamesToManagedConfigs()
 			// 刷新账号摘要和签到按钮状态喵~
 			lp.renderUserInfo()
 			// 喵~防御：任一请求失败时把具体问题显示给用户喵~
@@ -1354,6 +1640,29 @@ func (lp *LoliaPage) checkIn() {
 	}()
 }
 
+// selectedTunnelIndexes 返回当前选中的真实隧道行索引，跳过分组标题行喵~
+func (lp *LoliaPage) selectedTunnelIndexes() []int {
+	// 喵~防御：表格或模型尚未创建时返回空选择喵~
+	if lp.tunnelTable == nil || lp.tunnelModel == nil {
+		// 返回空列表让调用方安全处理喵~
+		return nil
+	}
+	// 取得表格当前选中的全部展示行索引喵~
+	selectedIndexes := lp.tunnelTable.SelectedIndexes()
+	// 准备只包含真实隧道的索引列表喵~
+	validIndexes := make([]int, 0, len(selectedIndexes))
+	// 逐个过滤分组标题行和过期索引喵~
+	for _, selectedIndex := range selectedIndexes {
+		// 喵~防御：分组标题行和过期索引不能参与隧道操作喵~
+		if _, ok := lp.tunnelModel.TunnelAt(selectedIndex); ok {
+			// 保存有效的真实隧道行索引喵~
+			validIndexes = append(validIndexes, selectedIndex)
+		}
+	}
+	// 返回过滤后的索引列表喵~
+	return validIndexes
+}
+
 // updateActionStates 根据登录态、选中项和忙碌状态更新按钮喵~
 func (lp *LoliaPage) updateActionStates() {
 	// 喵~防御：控件尚未创建时无需更新喵~
@@ -1381,8 +1690,8 @@ func (lp *LoliaPage) updateActionStates() {
 	lp.nodeCreateAction.SetEnabled(hasToken && !lp.busy && nodeSelected)
 	// 已登录且非忙碌时可在隧道页新建隧道喵~
 	lp.tunnelCreateAction.SetEnabled(hasToken && !lp.busy)
-	// 读取隧道表当前选中的全部行索引喵~
-	tunnelSelectedIndexes := lp.tunnelTable.SelectedIndexes()
+	// 读取隧道表当前选中的有效隧道行索引喵~
+	tunnelSelectedIndexes := lp.selectedTunnelIndexes()
 	// 只有选中至少一条隧道时才能删除、启动或停止喵~
 	hasTunnelSelection := len(tunnelSelectedIndexes) > 0
 	// 只有恰好选中一条隧道时才能编辑喵~
@@ -1458,7 +1767,7 @@ func (lp *LoliaPage) editSelectedTunnel() {
 		return
 	}
 	// 读取隧道表当前选中的行索引喵~
-	selectedIndexes := lp.tunnelTable.SelectedIndexes()
+	selectedIndexes := lp.selectedTunnelIndexes()
 	// 喵~防御：编辑只能针对一条隧道喵~
 	if len(selectedIndexes) != 1 {
 		// 提示用户只选择一条隧道喵~
@@ -1487,7 +1796,7 @@ func (lp *LoliaPage) deleteSelectedTunnels() {
 		return
 	}
 	// 取得所有选中行索引喵~
-	selectedIndexes := lp.tunnelTable.SelectedIndexes()
+	selectedIndexes := lp.selectedTunnelIndexes()
 	// 喵~防御：未选中隧道时提示用户喵~
 	if len(selectedIndexes) == 0 {
 		// 提示用户先选择隧道喵~
@@ -1585,7 +1894,7 @@ func (lp *LoliaPage) startSelectedTunnels() {
 		return
 	}
 	// 取得用户选中的隧道行索引喵~
-	selectedIndexes := lp.tunnelTable.SelectedIndexes()
+	selectedIndexes := lp.selectedTunnelIndexes()
 	// 喵~防御：没有选中隧道时提示用户喵~
 	if len(selectedIndexes) == 0 {
 		// 提示用户选择至少一条隧道喵~
@@ -1787,7 +2096,7 @@ func (lp *LoliaPage) stopSelectedTunnels() {
 		return
 	}
 	// 读取隧道表当前选中的行索引喵~
-	selectedIndexes := lp.tunnelTable.SelectedIndexes()
+	selectedIndexes := lp.selectedTunnelIndexes()
 	// 喵~防御：未选中隧道时提示用户喵~
 	if len(selectedIndexes) == 0 {
 		// 提示用户先选择隧道喵~

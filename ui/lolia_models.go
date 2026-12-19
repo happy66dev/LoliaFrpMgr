@@ -22,7 +22,7 @@ import (
 const loliaNodeColumnCount = 12
 
 // loliaTunnelColumnCount 是隧道表的列数，供排序校验使用喵~
-const loliaTunnelColumnCount = 9
+const loliaTunnelColumnCount = 10
 
 // loliaNodeRow 是节点表的一行展示数据喵~
 type loliaNodeRow struct {
@@ -252,8 +252,8 @@ func (m *loliaNodeModel) Value(row int, col int) interface{} {
 		// 第二列显示节点名称喵~
 		return displayOrDash(node.Name)
 	case 2:
-		// 第三列显示状态的中文含义喵~
-		return loliaNodeStatusText(node.Status)
+		// 第三列用 √/× 徽标文字展示节点状态喵~
+		return loliaNodeStatusBadgeText(node.Status)
 	case 3:
 		// 第四列显示地区代码喵~
 		return displayOrDash(strings.ToUpper(node.RegionCode))
@@ -298,10 +298,60 @@ func (m *loliaNodeModel) NodeAt(index int) (lolia.Node, bool) {
 	return m.items[index].Node, true
 }
 
+// loliaTunnelBadge 是隧道表最前面的综合状态徽标喵~
+type loliaTunnelBadge int
+
+const (
+	// loliaTunnelBadgeLocalRunning 表示本机受管服务正在运行喵~
+	loliaTunnelBadgeLocalRunning loliaTunnelBadge = iota
+	// loliaTunnelBadgeLocalStopped 表示本机已导入配置但服务未启动喵~
+	loliaTunnelBadgeLocalStopped
+	// loliaTunnelBadgeNonLocalOnline 表示本机没有配置但远端隧道在线喵~
+	loliaTunnelBadgeNonLocalOnline
+	// loliaTunnelBadgeNonLocalOffline 表示本机没有配置且远端隧道离线喵~
+	loliaTunnelBadgeNonLocalOffline
+	// loliaTunnelBadgeNodeOffline 表示隧道所属 frp 节点离线喵~
+	loliaTunnelBadgeNodeOffline
+)
+
+// loliaLocalTunnelState 表示本机受管配置对一条隧道的状态喵~
+type loliaLocalTunnelState int
+
+const (
+	// loliaLocalTunnelAbsent 表示本机没有该隧道的受管配置喵~
+	loliaLocalTunnelAbsent loliaLocalTunnelState = iota
+	// loliaLocalTunnelStopped 表示本机已导入配置但服务未启动喵~
+	loliaLocalTunnelStopped
+	// loliaLocalTunnelRunning 表示本机受管服务正在运行喵~
+	loliaLocalTunnelRunning
+)
+
 // loliaTunnelRow 是隧道表的一行展示数据喵~
 type loliaTunnelRow struct {
 	// Summary 是该行对应的原始 Lolia 隧道摘要喵~
 	Summary lolia.TunnelSummary
+	// Badge 是该隧道根据本机和节点状态计算出的徽标喵~
+	Badge loliaTunnelBadge
+	// isGroup 标记这一行是否为分组标题行喵~
+	isGroup bool
+	// groupKey 是分组标题行对应的分组键喵~
+	groupKey string
+	// groupTitle 是分组标题行显示的文本喵~
+	groupTitle string
+}
+
+// loliaTunnelGroup 是隧道分组时的临时聚合结构喵~
+type loliaTunnelGroup struct {
+	// key 是分组唯一键喵~
+	key string
+	// title 是分组名称喵~
+	title string
+	// rows 是组内隧道行喵~
+	rows []*loliaTunnelRow
+	// badge 是状态分组对应的徽标枚举喵~
+	badge loliaTunnelBadge
+	// protocolOrder 是协议分组的固定展示顺序喵~
+	protocolOrder int
 }
 
 // loliaTunnelFilter 是隧道表的搜索与标签筛选条件喵~
@@ -324,6 +374,12 @@ type loliaTunnelModel struct {
 	items []*loliaTunnelRow
 	// filter 保存搜索关键字、在线标签和协议类型条件喵~
 	filter loliaTunnelFilter
+	// groupBy 是当前分组维度，空字符串表示不分组喵~
+	groupBy string
+	// localStates 保存本机受管配置对每条隧道的状态喵~
+	localStates map[string]loliaLocalTunnelState
+	// nodeOnline 保存已知节点的在线状态，缺失表示节点列表未包含该节点喵~
+	nodeOnline map[int]bool
 	// sortColumn 是当前排序列索引，-1 表示保持接口返回顺序喵~
 	sortColumn int
 	// sortOrder 是当前升序或降序方向喵~
@@ -335,7 +391,18 @@ type loliaTunnelModel struct {
 // newLoliaTunnelModel 创建一个空的隧道表格模型喵~
 func newLoliaTunnelModel() *loliaTunnelModel {
 	// 返回可直接绑定到 TableView 的模型喵~
-	return &loliaTunnelModel{sortColumn: -1, sortOrder: walk.SortAscending}
+	return &loliaTunnelModel{
+		// 默认不分组喵~
+		groupBy: "",
+		// 默认没有本机受管状态喵~
+		localStates: make(map[string]loliaLocalTunnelState),
+		// 默认没有节点在线快照喵~
+		nodeOnline: make(map[int]bool),
+		// 默认不排序喵~
+		sortColumn: -1,
+		// 默认排序方向为升序喵~
+		sortOrder: walk.SortAscending,
+	}
 }
 
 // SetTunnels 用最新隧道快照替换表格内容并通知原生控件刷新喵~
@@ -355,6 +422,184 @@ func (m *loliaTunnelModel) SetTunnels(tunnels []lolia.TunnelSummary) {
 	m.applyView()
 }
 
+// SetGroupBy 设置隧道表分组维度喵~
+func (m *loliaTunnelModel) SetGroupBy(groupBy string) {
+	// 统一小写并清理两侧空白，方便比较分组维度喵~
+	normalizedGroupBy := strings.ToLower(strings.TrimSpace(groupBy))
+	// 喵~防御：未知分组维度回退为不分组喵~
+	switch normalizedGroupBy {
+	case "node", "status", "protocol":
+		// 保留已知分组维度喵~
+	default:
+		// 未知值不改变用户看到的分组方式喵~
+		normalizedGroupBy = ""
+	}
+	// 喵~防御：分组维度没有变化时避免重复重置表格和选择喵~
+	if m.groupBy == normalizedGroupBy {
+		// 直接返回等待其他条件变化喵~
+		return
+	}
+	// 保存新的分组维度喵~
+	m.groupBy = normalizedGroupBy
+	// 按新分组维度重新生成展示行喵~
+	m.applyView()
+}
+
+// SetTunnelContext 更新本机受管状态与节点在线快照喵~
+func (m *loliaTunnelModel) SetTunnelContext(localStates map[string]loliaLocalTunnelState, nodes []lolia.Node) {
+	// 复制本地状态映射，避免调用方后续修改影响表格喵~
+	copiedLocalStates := make(map[string]loliaLocalTunnelState, len(localStates))
+	// 逐个清理隧道名后保存本机状态喵~
+	for tunnelName, localState := range localStates {
+		// 清理隧道名两侧空白喵~
+		normalizedTunnelName := strings.TrimSpace(tunnelName)
+		// 喵~防御：空隧道名不写入状态映射喵~
+		if normalizedTunnelName == "" {
+			// 跳过无效名称喵~
+			continue
+		}
+		// 保存本机状态喵~
+		copiedLocalStates[normalizedTunnelName] = localState
+	}
+	// 替换本地状态映射喵~
+	m.localStates = copiedLocalStates
+	// 根据最新节点快照建立已知节点的在线映射喵~
+	nodeOnline := make(map[int]bool, len(nodes))
+	// 逐个节点计算在线状态喵~
+	for _, node := range nodes {
+		// 保存节点是否在线，缺失键表示节点列表未包含该节点喵~
+		nodeOnline[node.ID] = loliaNodeIsOnline(node)
+	}
+	// 替换节点在线映射喵~
+	m.nodeOnline = nodeOnline
+	// 重新计算徽标和分组标题喵~
+	m.applyView()
+}
+
+// refreshBadges 重新计算所有隧道的综合状态徽标喵~
+func (m *loliaTunnelModel) refreshBadges() {
+	// 逐条更新当前全部隧道行喵~
+	for _, row := range m.all {
+		// 喵~防御：nil 行没有隧道摘要可计算喵~
+		if row == nil {
+			// 跳过无效行喵~
+			continue
+		}
+		// 保存根据当前上下文计算出的徽标喵~
+		row.Badge = m.badgeForTunnel(row.Summary)
+	}
+}
+
+// badgeForTunnel 根据节点离线、本机服务和远端状态计算徽标喵~
+func (m *loliaTunnelModel) badgeForTunnel(tunnel lolia.TunnelSummary) loliaTunnelBadge {
+	// 喵~防御：节点明确离线时优先显示节点离线，避免把无法连接的隧道误报为本机正在跑喵~
+	if online, known := m.nodeOnline[tunnel.NodeID]; known && !online {
+		// 返回节点离线徽标喵~
+		return loliaTunnelBadgeNodeOffline
+	}
+	// 读取本机受管配置状态喵~
+	switch m.localStates[strings.TrimSpace(tunnel.Name)] {
+	case loliaLocalTunnelRunning:
+		// 本机服务正在运行喵~
+		return loliaTunnelBadgeLocalRunning
+	case loliaLocalTunnelStopped:
+		// 本机已经导入但服务尚未启动喵~
+		return loliaTunnelBadgeLocalStopped
+	}
+	// 本机没有配置时根据远端隧道在线状态区分喵~
+	if loliaTunnelIsOnline(tunnel) {
+		// 返回非本机在线徽标喵~
+		return loliaTunnelBadgeNonLocalOnline
+	}
+	// 返回非本机离线徽标喵~
+	return loliaTunnelBadgeNonLocalOffline
+}
+
+// tunnelGroupInfo 返回隧道在当前分组维度下的键、标题和排序信息喵~
+func (m *loliaTunnelModel) tunnelGroupInfo(row *loliaTunnelRow) (string, string, loliaTunnelBadge, int) {
+	// 取得隧道摘要喵~
+	tunnel := row.Summary
+	// 按当前分组维度计算分组信息喵~
+	switch m.groupBy {
+	case "node":
+		// 清理节点名称两侧空白喵~
+		nodeName := strings.TrimSpace(tunnel.NodeName)
+		// 喵~防御：节点名称为空时回退节点 ID，避免分组标题空白喵~
+		if nodeName == "" {
+			// 使用节点 ID 生成可读占位标题喵~
+			nodeName = fmt.Sprintf("节点 %d", tunnel.NodeID)
+		}
+		// 返回节点分组键、标题和默认排序信息喵~
+		return "node:" + strconv.Itoa(tunnel.NodeID), "节点：" + nodeName, 0, 0
+	case "status":
+		// 返回状态分组键、标题和徽标枚举顺序喵~
+		return "status:" + strconv.Itoa(int(row.Badge)), "状态：" + row.Badge.Title(), row.Badge, 0
+	case "protocol":
+		// 统一协议名为小写喵~
+		normalizedProtocol := strings.ToLower(strings.TrimSpace(tunnel.Type))
+		// 转成大写展示文本喵~
+		protocolTitle := strings.ToUpper(normalizedProtocol)
+		// 喵~防御：空协议不能显示为空标题喵~
+		if protocolTitle == "" {
+			// 使用中性占位文本喵~
+			protocolTitle = "未知协议"
+		}
+		// 返回协议分组键、标题和固定展示顺序喵~
+		return "protocol:" + normalizedProtocol, "协议：" + protocolTitle, 0, loliaTunnelProtocolGroupOrder(normalizedProtocol)
+	default:
+		// 喵~防御：不分组时不使用分组信息喵~
+		return "", "", 0, 0
+	}
+}
+
+// compareLoliaTunnelGroups 比较两个分组的展示顺序喵~
+func compareLoliaTunnelGroups(left *loliaTunnelGroup, right *loliaTunnelGroup, groupBy string) int {
+	// 喵~防御：nil 分组不参与排序喵~
+	if left == nil || right == nil {
+		// 返回相等避免 panic 喵~
+		return 0
+	}
+	// 按当前分组维度选择排序依据喵~
+	switch groupBy {
+	case "status":
+		// 状态分组按徽标枚举顺序展示喵~
+		return compareLoliaInts(int(left.badge), int(right.badge))
+	case "protocol":
+		// 协议分组先按固定顺序比较喵~
+		if left.protocolOrder != right.protocolOrder {
+			// 顺序不同时返回固定顺序差喵~
+			return compareLoliaInts(left.protocolOrder, right.protocolOrder)
+		}
+		// 固定顺序相同后按协议键排序喵~
+		return compareLoliaStrings(left.key, right.key)
+	default:
+		// 节点分组按可读标题排序喵~
+		return compareLoliaStrings(left.title, right.title)
+	}
+}
+
+// loliaTunnelProtocolGroupOrder 返回协议分组的固定展示顺序喵~
+func loliaTunnelProtocolGroupOrder(protocol string) int {
+	// 按筛选下拉框相同的常用顺序排列协议喵~
+	switch strings.ToLower(strings.TrimSpace(protocol)) {
+	case "tcp":
+		// TCP 分组排在最前喵~
+		return 0
+	case "udp":
+		// UDP 分组排在第二位喵~
+		return 1
+	case "http":
+		// HTTP 分组排在第三位喵~
+		return 2
+	case "https":
+		// HTTPS 分组排在第四位喵~
+		return 3
+	default:
+		// 未知协议统一排在后面喵~
+		return 4
+	}
+}
+
 // SetFilter 设置隧道表的搜索关键字与标签筛选条件喵~
 func (m *loliaTunnelModel) SetFilter(filter loliaTunnelFilter) {
 	// 统一关键字大小写和两侧空白，方便匹配名称、类型和节点喵~
@@ -369,6 +614,8 @@ func (m *loliaTunnelModel) SetFilter(filter loliaTunnelFilter) {
 
 // applyView 按筛选条件生成展示行并应用当前排序喵~
 func (m *loliaTunnelModel) applyView() {
+	// 先刷新所有隧道的综合状态徽标喵~
+	m.refreshBadges()
 	// 分配筛选后的行切片喵~
 	visibleRows := make([]*loliaTunnelRow, 0, len(m.all))
 	// 逐行检查是否满足搜索和标签条件喵~
@@ -399,8 +646,55 @@ func (m *loliaTunnelModel) applyView() {
 			return comparison < 0
 		})
 	}
-	// 保存筛选和排序后的展示行喵~
-	m.items = visibleRows
+	// 喵~防御：不分组时直接展示筛选和排序后的隧道喵~
+	if m.groupBy == "" {
+		// 保存筛选和排序后的展示行喵~
+		m.items = visibleRows
+		// 通知 TableView 重置全部行喵~
+		m.PublishRowsReset()
+		// 返回等待下一次筛选或排序变化喵~
+		return
+	}
+	// 按当前分组维度聚合可见隧道行喵~
+	groups := make(map[string]*loliaTunnelGroup)
+	// 记录分组首次出现的顺序，供后续稳定排序喵~
+	groupKeys := make([]string, 0)
+	// 逐个把隧道归入分组喵~
+	for _, row := range visibleRows {
+		// 取得分组键、标题和排序信息喵~
+		key, title, badge, protocolOrder := m.tunnelGroupInfo(row)
+		// 取得已有分组喵~
+		group := groups[key]
+		// 喵~防御：首次遇到的分组需要创建聚合结构喵~
+		if group == nil {
+			// 创建分组并保存显示所需信息喵~
+			group = &loliaTunnelGroup{key: key, title: title, badge: badge, protocolOrder: protocolOrder}
+			// 保存分组供后续行追加喵~
+			groups[key] = group
+			// 记录分组键喵~
+			groupKeys = append(groupKeys, key)
+		}
+		// 把当前隧道追加到分组内喵~
+		group.rows = append(group.rows, row)
+	}
+	// 按当前分组维度对分组排序喵~
+	sort.SliceStable(groupKeys, func(leftIndex int, rightIndex int) bool {
+		// 比较左右分组并保持稳定顺序喵~
+		return compareLoliaTunnelGroups(groups[groupKeys[leftIndex]], groups[groupKeys[rightIndex]], m.groupBy) < 0
+	})
+	// 分配包含分组标题行的最终展示切片喵~
+	groupedRows := make([]*loliaTunnelRow, 0, len(visibleRows)+len(groupKeys))
+	// 按排序后的分组生成标题行和隧道行喵~
+	for _, key := range groupKeys {
+		// 取得当前分组喵~
+		group := groups[key]
+		// 追加分组标题行，并附带组内隧道数量喵~
+		groupedRows = append(groupedRows, &loliaTunnelRow{isGroup: true, groupKey: key, groupTitle: fmt.Sprintf("%s（%d）", group.title, len(group.rows))})
+		// 追加该组内的隧道行喵~
+		groupedRows = append(groupedRows, group.rows...)
+	}
+	// 保存带分组标题行的展示集合喵~
+	m.items = groupedRows
 	// 通知 TableView 重置全部行喵~
 	m.PublishRowsReset()
 }
@@ -438,6 +732,7 @@ func (m *loliaTunnelModel) matchesFilter(row *loliaTunnelRow) bool {
 		tunnel.NodeName,
 		tunnel.NodeAddress,
 		tunnel.ClientVersion,
+		row.Badge.Title(),
 	}, " "))
 	// 检查关键字是否出现在隧道文本中喵~
 	return strings.Contains(searchText, m.filter.Query)
@@ -504,36 +799,51 @@ func (m *loliaTunnelModel) Value(row int, col int) interface{} {
 		// 返回安全占位文本喵~
 		return ""
 	}
+	// 取出当前展示行喵~
+	item := m.items[row]
+	// 喵~防御：分组标题行只显示标题文本，不读取隧道摘要喵~
+	if item.isGroup {
+		// 分组标题只放在首列，避免其他列出现误导性文本喵~
+		if col == 0 {
+			// 返回带组内数量的分组标题喵~
+			return item.groupTitle
+		}
+		// 其他列留空喵~
+		return ""
+	}
 	// 取出对应隧道摘要喵~
-	tunnel := m.items[row].Summary
+	tunnel := item.Summary
 	// 按列顺序返回适合中文界面的文本喵~
 	switch col {
 	case 0:
-		// 第一列显示备注，方便用户识别隧道用途喵~
-		return displayOrDash(tunnel.Remark)
+		// 第一列显示综合状态徽标文本喵~
+		return item.Badge.Title()
 	case 1:
-		// 第二列显示完整 Lolia 隧道名喵~
-		return displayOrDash(tunnel.Name)
+		// 第二列显示备注，方便用户识别隧道用途喵~
+		return displayOrDash(tunnel.Remark)
 	case 2:
-		// 第三列显示大写协议类型喵~
-		return displayOrDash(strings.ToUpper(tunnel.Type))
+		// 第三列显示完整 Lolia 隧道名喵~
+		return displayOrDash(tunnel.Name)
 	case 3:
-		// 第四列显示隧道状态喵~
-		return loliaTunnelStatusText(tunnel.Status)
+		// 第四列显示大写协议类型喵~
+		return displayOrDash(strings.ToUpper(tunnel.Type))
 	case 4:
-		// 第五列显示本地转发目标喵~
-		return loliaEndpointText(tunnel.LocalIP, tunnel.LocalPort)
+		// 第五列显示隧道状态喵~
+		return loliaTunnelStatusText(tunnel.Status)
 	case 5:
-		// 第六列显示公网访问入口或域名喵~
-		return loliaTunnelRemoteText(tunnel)
+		// 第六列显示本地转发目标喵~
+		return loliaEndpointText(tunnel.LocalIP, tunnel.LocalPort)
 	case 6:
-		// 第七列显示所属节点名称喵~
-		return displayOrDash(tunnel.NodeName)
+		// 第七列显示公网访问入口或域名喵~
+		return loliaTunnelRemoteText(tunnel)
 	case 7:
-		// 第八列显示带宽限制喵~
-		return loliaTunnelBandwidthText(tunnel.BandwidthLimit)
+		// 第八列显示所属节点名称喵~
+		return displayOrDash(tunnel.NodeName)
 	case 8:
-		// 第九列显示最近连接的客户端版本喵~
+		// 第九列显示带宽限制喵~
+		return loliaTunnelBandwidthText(tunnel.BandwidthLimit)
+	case 9:
+		// 第十列显示最近连接的客户端版本喵~
 		return displayOrDash(tunnel.ClientVersion)
 	default:
 		// 喵~防御：未知列返回空字符串而不是越界访问喵~
@@ -544,12 +854,23 @@ func (m *loliaTunnelModel) Value(row int, col int) interface{} {
 // TunnelAt 返回指定行对应的隧道摘要喵~
 func (m *loliaTunnelModel) TunnelAt(index int) (lolia.TunnelSummary, bool) {
 	// 喵~防御：索引越界时返回零值与 false 喵~
-	if index < 0 || index >= len(m.items) {
+	if index < 0 || index >= len(m.items) || m.items[index].isGroup {
 		// 返回未找到状态喵~
 		return lolia.TunnelSummary{}, false
 	}
 	// 返回该行的隧道摘要副本和找到标记喵~
 	return m.items[index].Summary, true
+}
+
+// RowAt 返回指定展示行的模型行对象，供样式回调读取分组和徽标喵~
+func (m *loliaTunnelModel) RowAt(index int) *loliaTunnelRow {
+	// 喵~防御：索引越界时返回 nil 喵~
+	if index < 0 || index >= len(m.items) {
+		// 返回 nil 让调用方跳过样式处理喵~
+		return nil
+	}
+	// 返回当前展示行喵~
+	return m.items[index]
 }
 
 // loliaNodeStatusText 把 API 节点状态转换为中性中文文本喵~
@@ -571,6 +892,22 @@ func loliaNodeStatusText(status string) string {
 	}
 }
 
+// loliaNodeStatusBadgeText 为节点状态增加 √ 在线或 × 离线的前缀徽标喵~
+func loliaNodeStatusBadgeText(status string) string {
+	// 统一转为小写以匹配服务端可能的大小写差异喵~
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "online", "authenticated":
+		// 可连接的在线节点使用对勾前缀喵~
+		return "√ " + loliaNodeStatusText(status)
+	case "offline":
+		// 离线节点使用叉号前缀提醒不可选择喵~
+		return "× " + loliaNodeStatusText(status)
+	default:
+		// 喵~防御：未知或空状态不猜测在线，保持原文本或占位符喵~
+		return loliaNodeStatusText(status)
+	}
+}
+
 // loliaTunnelStatusText 把 API 隧道状态转换为中性中文文本喵~
 func loliaTunnelStatusText(status string) string {
 	// 统一转为小写以兼容服务端大小写差异喵~
@@ -584,6 +921,56 @@ func loliaTunnelStatusText(status string) string {
 	default:
 		// 喵~防御：未知状态直接展示原值或破折号喵~
 		return displayOrDash(status)
+	}
+}
+
+// Title 返回隧道综合状态徽标的中性展示文本喵~
+func (badge loliaTunnelBadge) Title() string {
+	// 按徽标枚举返回用户能直接理解的中文状态喵~
+	switch badge {
+	case loliaTunnelBadgeLocalRunning:
+		// 本机服务正在运行喵~
+		return "本机正在跑"
+	case loliaTunnelBadgeLocalStopped:
+		// 本机已有受管配置但服务未启动喵~
+		return "本机已导入 · 未启动"
+	case loliaTunnelBadgeNonLocalOnline:
+		// 本机没有配置但远端隧道在线喵~
+		return "非本机 · 在线"
+	case loliaTunnelBadgeNonLocalOffline:
+		// 本机没有配置且远端隧道离线喵~
+		return "非本机 · 离线"
+	case loliaTunnelBadgeNodeOffline:
+		// 隧道所属 frp 节点离线喵~
+		return "frp 节点离线"
+	default:
+		// 喵~防御：未知枚举值不猜测为某种业务状态喵~
+		return "未知状态"
+	}
+}
+
+// loliaTunnelBadgeTextColor 返回隧道徽标文字使用的颜色喵~
+func loliaTunnelBadgeTextColor(badge loliaTunnelBadge) walk.Color {
+	// 按徽标语义返回足够对比度的文字色，不再设置单元格底色喵~
+	switch badge {
+	case loliaTunnelBadgeLocalRunning:
+		// 本机运行使用绿色文字喵~
+		return walk.RGB(27, 94, 32)
+	case loliaTunnelBadgeLocalStopped:
+		// 已导入未启动使用琥珀色文字喵~
+		return walk.RGB(120, 86, 0)
+	case loliaTunnelBadgeNonLocalOnline:
+		// 非本机在线使用蓝色文字喵~
+		return walk.RGB(13, 71, 161)
+	case loliaTunnelBadgeNonLocalOffline:
+		// 非本机离线使用灰色文字喵~
+		return walk.RGB(97, 97, 97)
+	case loliaTunnelBadgeNodeOffline:
+		// frp 节点离线使用红色文字喵~
+		return walk.RGB(183, 28, 28)
+	default:
+		// 喵~防御：未知徽标使用普通黑色文字喵~
+		return walk.RGB(0, 0, 0)
 	}
 }
 
@@ -803,30 +1190,33 @@ func compareLoliaTunnelRows(left *loliaTunnelRow, right *loliaTunnelRow, column 
 	// 按列索引比较对应的隧道字段喵~
 	switch column {
 	case 0:
+		// 综合状态徽标按用户列出的状态顺序排序喵~
+		return compareLoliaInts(int(left.Badge), int(right.Badge))
+	case 1:
 		// 备注按文本排序喵~
 		return compareLoliaStrings(left.Summary.Remark, right.Summary.Remark)
-	case 1:
+	case 2:
 		// 隧道名按文本排序喵~
 		return compareLoliaStrings(left.Summary.Name, right.Summary.Name)
-	case 2:
+	case 3:
 		// 类型按文本排序喵~
 		return compareLoliaStrings(left.Summary.Type, right.Summary.Type)
-	case 3:
+	case 4:
 		// 状态按中文展示文本排序喵~
 		return compareLoliaStrings(loliaTunnelStatusText(left.Summary.Status), loliaTunnelStatusText(right.Summary.Status))
-	case 4:
+	case 5:
 		// 本地目标按 host:port 展示文本排序喵~
 		return compareLoliaStrings(loliaEndpointText(left.Summary.LocalIP, left.Summary.LocalPort), loliaEndpointText(right.Summary.LocalIP, right.Summary.LocalPort))
-	case 5:
+	case 6:
 		// 公网入口按域名或节点地址展示文本排序喵~
 		return compareLoliaStrings(loliaTunnelRemoteText(left.Summary), loliaTunnelRemoteText(right.Summary))
-	case 6:
+	case 7:
 		// 所属节点按节点名文本排序喵~
 		return compareLoliaStrings(left.Summary.NodeName, right.Summary.NodeName)
-	case 7:
+	case 8:
 		// 带宽限制按数值排序喵~
 		return compareLoliaInts(left.Summary.BandwidthLimit, right.Summary.BandwidthLimit)
-	case 8:
+	case 9:
 		// 客户端版本按文本排序喵~
 		return compareLoliaStrings(left.Summary.ClientVersion, right.Summary.ClientVersion)
 	default:

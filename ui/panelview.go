@@ -30,6 +30,7 @@ type PanelView struct {
 	stateText   *walk.Label
 	stateImage  *walk.ImageView
 	addressText *walk.Label
+	copyStatus  *walk.Label
 	protoText   *walk.Label
 	protoImage  *walk.ImageView
 	toggleBtn   *walk.PushButton
@@ -71,7 +72,17 @@ func (pv *PanelView) View() Widget {
 				Row:    1, Column: 1,
 				Alignment: AlignHNearVCenter,
 				Children: []Widget{
-					Label{AssignTo: &pv.addressText},
+					Label{
+						AssignTo: &pv.addressText,
+						// 点击地址文本本身也能复制，扩大复制热区喵~
+						OnMouseUp: func(x, y int, button walk.MouseButton) {
+							// 只在左键松开时执行复制喵~
+							if button == walk.LeftButton {
+								// 调用统一复制入口以显示成功或失败反馈喵~
+								pv.copyAddress()
+							}
+						},
+					},
 					HSpacer{Size: 5},
 					CustomWidget{
 						AssignTo:            &cpIcon,
@@ -90,10 +101,13 @@ func (pv *PanelView) View() Widget {
 							setCopyIconColor(button, res.ColorDarkGray)
 							bounds := cpIcon.ClientBoundsPixels()
 							if x >= 0 && x <= bounds.Right() && y >= 0 && y <= bounds.Bottom() {
-								walk.Clipboard().SetText(pv.addressText.Text())
+								// 调用统一复制入口并处理剪贴板写入错误喵~
+								pv.copyAddress()
 							}
 						},
 					},
+					// 显示最近一次复制的成功或失败提示喵~
+					Label{AssignTo: &pv.copyStatus, Text: "", MinSize: Size{Width: 56}},
 					VSpacer{Size: 20},
 				},
 			},
@@ -276,6 +290,11 @@ func (pv *PanelView) StopService(conf *Conf) (err error) {
 // Invalidate updates views using the current config
 func (pv *PanelView) Invalidate(state bool) {
 	conf := getCurrentConf()
+	// 配置切换或刷新时清除旧复制提示喵~
+	if pv.copyStatus != nil {
+		// 避免旧配置的复制提示误导当前配置喵~
+		pv.copyStatus.SetText("")
+	}
 	if conf == nil {
 		pv.SetTitle("")
 		pv.setState(consts.ConfigStateUnknown)
@@ -312,4 +331,44 @@ func (pv *PanelView) Invalidate(state bool) {
 	if state {
 		pv.setState(conf.State)
 	}
+}
+
+// copyAddress 复制当前配置的服务器地址并显示明确反馈喵~
+func (pv *PanelView) copyAddress() {
+	// 喵~防御：地址标签尚未创建时不能复制喵~
+	if pv.addressText == nil {
+		// 直接返回避免空指针访问喵~
+		return
+	}
+	// 清理服务器地址两侧空白喵~
+	address := strings.TrimSpace(pv.addressText.Text())
+	// 喵~防御：空地址不能写入剪贴板喵~
+	if address == "" {
+		// 显示失败反馈喵~
+		pv.setCopyStatus("无地址")
+		// 返回等待配置刷新喵~
+		return
+	}
+	// 尝试把服务器地址写入剪贴板喵~
+	if err := walk.Clipboard().SetText(address); err != nil {
+		// 显示复制失败反馈喵~
+		pv.setCopyStatus("复制失败")
+		// 弹出明确错误，避免用户以为复制成功喵~
+		showErrorMessage(pv.Form(), "复制服务器地址", "无法写入剪贴板："+err.Error())
+		// 返回等待下一次尝试喵~
+		return
+	}
+	// 显示复制成功反馈喵~
+	pv.setCopyStatus("已复制")
+}
+
+// setCopyStatus 更新服务器地址复制提示喵~
+func (pv *PanelView) setCopyStatus(text string) {
+	// 喵~防御：提示标签尚未创建时不访问空指针喵~
+	if pv.copyStatus == nil {
+		// 直接返回喵~
+		return
+	}
+	// 设置中性复制提示文本喵~
+	pv.copyStatus.SetText(text)
 }

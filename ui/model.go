@@ -12,6 +12,7 @@ import (
 
 	"github.com/koho/frpmgr/pkg/config"
 	"github.com/koho/frpmgr/pkg/consts"
+	"github.com/koho/frpmgr/pkg/loliaimport"
 	"github.com/koho/frpmgr/pkg/util"
 )
 
@@ -19,8 +20,9 @@ type ConfListModel struct {
 	walk.ReflectTableModelBase
 	sync.Mutex
 
-	items              []*Conf
-	rowEditedPublisher walk.IntEventPublisher
+	items                 []*Conf
+	rowEditedPublisher    walk.IntEventPublisher
+	stateChangedPublisher walk.EventPublisher
 }
 
 func NewConfListModel(items []*Conf) *ConfListModel {
@@ -39,6 +41,8 @@ func (m *ConfListModel) SetStateByPath(path string, state consts.ConfigState) bo
 	}); i >= 0 && m.items[i].State != state {
 		m.items[i].State = state
 		m.PublishRowChanged(i)
+		// 通知 Lolia 页面刷新隧道状态徽标喵~
+		m.stateChangedPublisher.Publish()
 		return true
 	}
 	return false
@@ -48,6 +52,8 @@ func (m *ConfListModel) SetStateByConf(conf *Conf, state consts.ConfigState) boo
 	if i := slices.Index(m.items, conf); i >= 0 && m.items[i].State != state {
 		m.items[i].State = state
 		m.PublishRowChanged(i)
+		// 通知 Lolia 页面刷新隧道状态徽标喵~
+		m.stateChangedPublisher.Publish()
 		return true
 	}
 	return false
@@ -75,11 +81,13 @@ func (m *ConfListModel) RowCount() int {
 
 func (m *ConfListModel) Add(item ...*Conf) {
 	m.Lock()
-	defer m.Unlock()
 	from := len(m.items)
 	m.items = append(m.items, item...)
 	m.PublishRowsInserted(from, from+len(item)-1)
 	setConfOrder(m.items)
+	m.Unlock()
+	// 配置列表新增后通知 Lolia 页面刷新本机状态徽标喵~
+	m.stateChangedPublisher.Publish()
 }
 
 func (m *ConfListModel) Remove(index ...int) {
@@ -87,7 +95,6 @@ func (m *ConfListModel) Remove(index ...int) {
 		return
 	}
 	m.Lock()
-	defer m.Unlock()
 	i := index[0]
 	if len(index) == 1 {
 		m.items = append(m.items[:i], m.items[i+1:]...)
@@ -104,6 +111,9 @@ func (m *ConfListModel) Remove(index ...int) {
 		m.PublishRowsChanged(i, len(m.items)-1)
 	}
 	setConfOrder(m.items)
+	m.Unlock()
+	// 配置列表删除后通知 Lolia 页面刷新本机状态徽标喵~
+	m.stateChangedPublisher.Publish()
 }
 
 func (m *ConfListModel) RowEdited() *walk.IntEvent {
@@ -112,6 +122,14 @@ func (m *ConfListModel) RowEdited() *walk.IntEvent {
 
 func (m *ConfListModel) PublishRowEdited(i int) {
 	m.rowEditedPublisher.Publish(i)
+	// 配置内容变化可能改变受管来源，通知 Lolia 页面刷新徽标喵~
+	m.stateChangedPublisher.Publish()
+}
+
+// StateChanged 返回配置列表服务状态或内容变化事件喵~
+func (m *ConfListModel) StateChanged() *walk.Event {
+	// 返回事件发布器供 Lolia 页面订阅喵~
+	return m.stateChangedPublisher.Event()
 }
 
 type ProxyModel struct {
@@ -120,6 +138,7 @@ type ProxyModel struct {
 	conf                  *Conf
 	data                  *config.ClientConfig
 	items                 []*ProxyRow
+	displayNames          map[string]string
 	beforeRemovePublisher walk.IntEventPublisher
 	rowEditedPublisher    walk.IntEventPublisher
 	rowRenamedPublisher   walk.IntEventPublisher
@@ -147,6 +166,8 @@ type ProxyRow struct {
 	DisplayLocalPort string
 	// DisplayRemotePort changes the remote port shown in table.
 	DisplayRemotePort string
+	// DisplayName 是表格中展示的代理名称，Lolia 受管配置显示隧道备注喵~
+	DisplayName string
 }
 
 func NewProxyRow(p *config.Proxy) *ProxyRow {
@@ -173,6 +194,8 @@ func fillProxyRow(p *config.Proxy, pr *ProxyRow) *ProxyRow {
 	pr.Proxy = p
 	pr.DisplayLocalIP = p.LocalIP
 	pr.DisplayLocalPort = p.LocalPort
+	// 默认沿用 frpc 代理名，非 Lolia 配置保持原有显示喵~
+	pr.DisplayName = p.Name
 	// Combine subdomain and custom domains to form a list of domains
 	pr.Domains = strings.Join(lo.Filter([]string{p.SubDomain, p.CustomDomains}, func(s string, i int) bool {
 		return strings.TrimSpace(s) != ""
@@ -200,8 +223,15 @@ func NewProxyModel(conf *Conf) *ProxyModel {
 	m := new(ProxyModel)
 	m.conf = conf
 	m.data = conf.Data
+	// 读取受管 Lolia 配置里的隧道备注映射，只用于表格展示喵~
+	m.displayNames = loliaimport.ManagedTunnelDisplayNames(conf.Data)
 	m.items = lo.Map(m.data.Proxies, func(p *config.Proxy, i int) *ProxyRow {
-		return NewProxyRow(p)
+		// 创建普通代理行喵~
+		row := NewProxyRow(p)
+		// 应用可读备注名称，底层 frpc 代理名保持不变喵~
+		m.applyDisplayName(row)
+		// 返回可供表格显示的代理行喵~
+		return row
 	})
 	return m
 }
@@ -245,8 +275,31 @@ func (m *ProxyModel) Remove(index ...int) {
 
 func (m *ProxyModel) Reset(row int) {
 	fillProxyRow(m.items[row].Proxy, m.items[row])
+	// 编辑后重新应用 Lolia 备注名称，避免被原始代理名覆盖喵~
+	m.applyDisplayName(m.items[row])
 	m.PublishRowChanged(row)
 	m.PublishRowEdited(row)
+}
+
+// applyDisplayName 根据受管配置的备注映射设置代理行显示名喵~
+func (m *ProxyModel) applyDisplayName(row *ProxyRow) {
+	// 喵~防御：nil 行不能访问代理字段喵~
+	if row == nil || row.Proxy == nil {
+		// 直接返回避免空指针访问喵~
+		return
+	}
+	// 默认显示原始 frpc 代理名喵~
+	row.DisplayName = row.Name
+	// 喵~防御：没有备注映射时保持原始名称喵~
+	if len(m.displayNames) == 0 {
+		// 返回等待下一次加载喵~
+		return
+	}
+	// 查找服务器下发隧道名对应的可读备注喵~
+	if displayName := strings.TrimSpace(m.displayNames[row.Name]); displayName != "" {
+		// 只替换展示名，保留用于连接与校验的原始 Name 喵~
+		row.DisplayName = displayName
+	}
 }
 
 func (m *ProxyModel) HasName(name string) bool {

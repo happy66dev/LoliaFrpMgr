@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	// encoding/hex 用于把摘要转换成安全的文件名片段喵~
 	"encoding/hex"
+	// encoding/json 用于把隧道备注映射编码到受管配置元数据喵~
+	"encoding/json"
 	// fmt 用于构造包含上下文的错误消息喵~
 	"fmt"
 	// reflect 用于比较同一节点多条配置的连接参数是否一致喵~
@@ -33,6 +35,8 @@ const (
 	NodeNameMetadataKey = "lolia_node_name"
 	// TunnelsMetadataKey 是配置中保存同节点隧道名列表的元数据键喵~
 	TunnelsMetadataKey = "lolia_tunnels"
+	// TunnelDisplayNamesMetadataKey 是配置中保存隧道名到可读备注映射的元数据键喵~
+	TunnelDisplayNamesMetadataKey = "lolia_tunnel_display_names"
 	// profilePrefix 是 Lolia 生成的 frpmgr 配置统一前缀喵~
 	profilePrefix = "lolia-"
 	// safeTunnelNamePattern 只允许小写字母、数字、下划线和连字符，避免路径歧义喵~
@@ -166,6 +170,8 @@ func BuildNodeProfile(nodeID int, nodeName string, tunnels []TunnelSource, displ
 	seenProxyNames := make(map[string]struct{})
 	// tunnelNames 按用户选择顺序记录合并来源，供元数据展示与排查喵~
 	tunnelNames := make([]string, 0, len(tunnels))
+	// tunnelDisplayNames 保存隧道名到可读备注的映射，配置页只用于显示喵~
+	tunnelDisplayNames := make(map[string]string, len(tunnels))
 	// 逐条解析标准 frpc 配置，验证后再合并喵~
 	for _, tunnelSource := range tunnels {
 		// 清理隧道名两侧空白，保持与 Lolia 列表和元数据一致喵~
@@ -182,6 +188,11 @@ func BuildNodeProfile(nodeID int, nodeName string, tunnels []TunnelSource, displ
 		}
 		// 记录已处理的隧道名喵~
 		seenTunnelNames[normalizedTunnelName] = struct{}{}
+		// 记录用户为隧道填写的备注，供配置页显示可读名称喵~
+		if remark := strings.TrimSpace(tunnelSource.Remark); remark != "" {
+			// 空备注不写入映射，显示层会自动回退到原始隧道名喵~
+			tunnelDisplayNames[normalizedTunnelName] = remark
+		}
 		// 喵~防御：空标准配置无法提供服务器或代理信息喵~
 		if strings.TrimSpace(tunnelSource.StandardTOML) == "" {
 			// 返回明确错误而不是继续合并空配置喵~
@@ -309,6 +320,8 @@ func BuildNodeProfile(nodeID int, nodeName string, tunnels []TunnelSource, displ
 		// 多隧道配置不应把来源误报为单条隧道喵~
 		delete(mergedProfile.Metas, TunnelMetadataKey)
 	}
+	// 把隧道名到可读备注的映射写入元数据，供配置页仅修改显示名喵~
+	SetManagedTunnelDisplayNames(mergedProfile, tunnelDisplayNames)
 	// 让 frpmgr 按当前规则补齐默认值，再返回给调用方保存喵~
 	mergedProfile.Complete(false)
 	// 返回可由 frpmgr 服务层直接运行的多代理配置喵~
@@ -443,4 +456,139 @@ func IsManagedProfile(profile *config.ClientConfig, tunnelName string) bool {
 	}
 	// 只有来源元数据与目标隧道名完全一致时才允许覆盖更新喵~
 	return strings.TrimSpace(profile.Metas[TunnelMetadataKey]) == strings.TrimSpace(tunnelName)
+}
+
+// ManagedTunnelNames 返回受管 Lolia 配置包含的隧道名列表喵~
+func ManagedTunnelNames(profile *config.ClientConfig) []string {
+	// 喵~防御：nil 配置或空元数据没有可恢复的隧道名喵~
+	if profile == nil || profile.Metas == nil {
+		// 返回空列表让调用方安全跳过喵~
+		return nil
+	}
+	// 优先读取多隧道列表字段喵~
+	rawTunnelNames := strings.TrimSpace(profile.Metas[TunnelsMetadataKey])
+	// 兼容旧配置只写入单隧道来源字段的情况喵~
+	if rawTunnelNames == "" {
+		// 回退到旧单隧道元数据喵~
+		rawTunnelNames = strings.TrimSpace(profile.Metas[TunnelMetadataKey])
+	}
+	// 喵~防御：没有可解析的隧道名时返回空列表喵~
+	if rawTunnelNames == "" {
+		// 返回空列表而不是包含空字符串的切片喵~
+		return nil
+	}
+	// 准备去重后的隧道名列表喵~
+	tunnelNames := make([]string, 0)
+	// 记录已经加入的名称，避免重复展示或重复计算状态喵~
+	seenTunnelNames := make(map[string]struct{})
+	// 逐个清理逗号分隔的隧道名喵~
+	for _, rawTunnelName := range strings.Split(rawTunnelNames, ",") {
+		// 清理两侧空白，兼容手工编辑过的注释头喵~
+		tunnelName := strings.TrimSpace(rawTunnelName)
+		// 喵~防御：空名称不加入结果喵~
+		if tunnelName == "" {
+			// 跳过空项喵~
+			continue
+		}
+		// 喵~防御：重复名称只保留一次喵~
+		if _, exists := seenTunnelNames[tunnelName]; exists {
+			// 跳过重复项喵~
+			continue
+		}
+		// 标记该名称已处理喵~
+		seenTunnelNames[tunnelName] = struct{}{}
+		// 追加清理后的隧道名喵~
+		tunnelNames = append(tunnelNames, tunnelName)
+	}
+	// 返回清理后的隧道名列表喵~
+	return tunnelNames
+}
+
+// ManagedTunnelDisplayNames 返回隧道名到可读备注的映射副本喵~
+func ManagedTunnelDisplayNames(profile *config.ClientConfig) map[string]string {
+	// 准备始终返回可安全读写的空映射喵~
+	displayNames := make(map[string]string)
+	// 喵~防御：nil 配置或空元数据没有备注映射喵~
+	if profile == nil || profile.Metas == nil {
+		// 返回空映射让调用方直接查询喵~
+		return displayNames
+	}
+	// 读取 JSON 形式的隧道备注映射喵~
+	rawDisplayNames := strings.TrimSpace(profile.Metas[TunnelDisplayNamesMetadataKey])
+	// 喵~防御：没有映射数据时直接返回空映射喵~
+	if rawDisplayNames == "" {
+		// 返回空映射让显示层回退原始名称喵~
+		return displayNames
+	}
+	// 准备接收 JSON 解码结果喵~
+	var decodedDisplayNames map[string]string
+	// 喵~防御：损坏的备注映射不影响其他元数据，解码失败时回退原始名称喵~
+	if err := json.Unmarshal([]byte(rawDisplayNames), &decodedDisplayNames); err != nil {
+		// 返回空映射而不是把损坏内容当成显示名喵~
+		return displayNames
+	}
+	// 逐个清理映射的键和值，避免空白污染显示结果喵~
+	for rawTunnelName, rawDisplayName := range decodedDisplayNames {
+		// 清理隧道名两侧空白喵~
+		tunnelName := strings.TrimSpace(rawTunnelName)
+		// 清理备注两侧空白喵~
+		displayName := strings.TrimSpace(rawDisplayName)
+		// 喵~防御：空名称或空备注不能覆盖原始隧道名喵~
+		if tunnelName == "" || displayName == "" {
+			// 跳过无效项喵~
+			continue
+		}
+		// 保存清理后的可读备注喵~
+		displayNames[tunnelName] = displayName
+	}
+	// 返回清理后的映射副本喵~
+	return displayNames
+}
+
+// SetManagedTunnelDisplayNames 把隧道名到可读备注的映射编码进配置元数据喵~
+func SetManagedTunnelDisplayNames(profile *config.ClientConfig, displayNames map[string]string) {
+	// 喵~防御：nil 配置不能写入元数据喵~
+	if profile == nil {
+		// 直接返回避免空指针访问喵~
+		return
+	}
+	// 清理空键空值，避免把无效内容写入注释头喵~
+	cleanedDisplayNames := make(map[string]string, len(displayNames))
+	// 逐个检查调用方传入的备注映射喵~
+	for rawTunnelName, rawDisplayName := range displayNames {
+		// 清理隧道名两侧空白喵~
+		tunnelName := strings.TrimSpace(rawTunnelName)
+		// 清理备注两侧空白喵~
+		displayName := strings.TrimSpace(rawDisplayName)
+		// 喵~防御：空名称或空备注不写入映射喵~
+		if tunnelName == "" || displayName == "" {
+			// 跳过无效项喵~
+			continue
+		}
+		// 保存清理后的映射项喵~
+		cleanedDisplayNames[tunnelName] = displayName
+	}
+	// 喵~防御：元数据映射可能尚未初始化喵~
+	if profile.Metas == nil {
+		// 需要写入时再初始化，避免对普通配置产生副作用喵~
+		profile.Metas = make(map[string]string)
+	}
+	// 喵~防御：没有有效备注时删除旧映射，避免显示过期名称喵~
+	if len(cleanedDisplayNames) == 0 {
+		// 清除旧的备注映射喵~
+		delete(profile.Metas, TunnelDisplayNamesMetadataKey)
+		// 返回等待后续同步写入新映射喵~
+		return
+	}
+	// 把备注映射编码为单行 JSON 以便写入注释头喵~
+	encodedDisplayNames, err := json.Marshal(cleanedDisplayNames)
+	// 喵~防御：编码失败时删除旧映射，回退到原始隧道名喵~
+	if err != nil {
+		// 清除旧的备注映射喵~
+		delete(profile.Metas, TunnelDisplayNamesMetadataKey)
+		// 返回避免写入不可解析内容喵~
+		return
+	}
+	// 保存 JSON 映射字符串供标准配置注释头持久化喵~
+	profile.Metas[TunnelDisplayNamesMetadataKey] = string(encodedDisplayNames)
 }
