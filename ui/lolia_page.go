@@ -46,11 +46,11 @@ var loliaTunnelFilterValues = []string{"", "tcp", "udp", "http", "https"}
 // loliaTunnelFilterTitles 是隧道类型标签显示文本，与内部值顺序一致喵~
 var loliaTunnelFilterTitles = []any{"全部类型", "TCP", "UDP", "HTTP", "HTTPS"}
 
-// loliaNodeProtocolFilterValues 是节点协议筛选的内部值，首项表示全部协议喵~
-var loliaNodeProtocolFilterValues = []string{"", "tcp", "udp", "http", "https"}
+// loliaNodeProtocolFilterValues 是节点协议筛选的内部值，HTTP 与 HTTPS 合并为同一项喵~
+var loliaNodeProtocolFilterValues = []string{"", "tcp", "udp", "http"}
 
-// loliaNodeProtocolFilterTitles 是节点协议筛选显示文本，与内部值顺序一致喵~
-var loliaNodeProtocolFilterTitles = []any{"全部协议", "TCP", "UDP", "HTTP", "HTTPS"}
+// loliaNodeProtocolFilterTitles 是节点协议筛选显示文本，HTTP/HTTPS 明确表示合并匹配喵~
+var loliaNodeProtocolFilterTitles = []any{"全部协议", "TCP", "UDP", "HTTP/HTTPS"}
 
 // loliaTunnelGroupValues 是隧道分组维度的内部值，首项表示不分组喵~
 var loliaTunnelGroupValues = []string{"", "node", "status", "protocol"}

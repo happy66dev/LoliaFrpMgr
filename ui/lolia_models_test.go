@@ -769,21 +769,25 @@ func TestLoliaNodeStatusBadgeText(t *testing.T) {
 func TestLoliaNodeProtocolFilter(t *testing.T) {
 	// 创建节点模型并准备支持不同协议的测试节点喵~
 	model := newLoliaNodeModel()
-	// 设置三种协议能力的节点供筛选验证喵~
+	// 设置五种协议能力的节点供筛选验证喵~
 	model.SetNodes([]lolia.Node{
 		{ID: 1, Name: "tcp-only", Status: "online", SupportedProtocols: []string{"TCP"}},
 		{ID: 2, Name: "udp-only", Status: "online", SupportedProtocols: []string{"udp"}},
 		{ID: 3, Name: "both", Status: "online", SupportedProtocols: []string{"tcp", "UDP"}},
+		{ID: 4, Name: "http-only", Status: "online", SupportedProtocols: []string{"http"}},
+		{ID: 5, Name: "https-only", Status: "online", SupportedProtocols: []string{"HTTPS"}},
 	})
-	// 准备大小写、空白、未知协议与全部协议的用例喵~
+	// 准备大小写、空白、HTTP/HTTPS 合并、未知协议与全部协议的用例喵~
 	testCases := []struct {
 		protocol string
 		want     int
 	}{
 		{"tcp", 2},
 		{" UDP ", 2},
-		{"http", 0},
-		{"", 3},
+		{"http", 2},
+		{"https", 2},
+		{"smtp", 0},
+		{"", 5},
 	}
 	// 逐个核对协议筛选后的节点数量喵~
 	for _, testCase := range testCases {
@@ -810,9 +814,9 @@ func TestLoliaNodeProtocolFilter(t *testing.T) {
 	// 清空协议和关键字后应恢复全部节点喵~
 	model.SetFilter(loliaNodeFilter{})
 	// 核对清空筛选后的行数喵~
-	if model.RowCount() != 3 {
+	if model.RowCount() != 5 {
 		// 清空协议筛选后不应丢失节点喵~
-		t.Fatalf("清空协议筛选后节点行数 = %d，期望 3", model.RowCount())
+		t.Fatalf("清空协议筛选后节点行数 = %d，期望 5", model.RowCount())
 	}
 }
 

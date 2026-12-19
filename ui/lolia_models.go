@@ -163,9 +163,9 @@ func (m *loliaNodeModel) matchesFilter(row *loliaNodeRow) bool {
 		// 其他地区节点不显示喵~
 		return false
 	}
-	// 喵~防御：选择协议筛选时只保留明确支持该协议的节点喵~
-	if m.filter.Protocol != "" && !loliaNodeSupports(node, m.filter.Protocol) {
-		// 不支持目标协议的节点不显示喵~
+	// 喵~防御：选择协议筛选时按统一协议组匹配节点喵~
+	if !loliaNodeMatchesProtocolFilter(node, m.filter.Protocol) {
+		// 不属于目标协议组或不支持目标协议的节点不显示喵~
 		return false
 	}
 	// 喵~防御：关键字为空时无需拼接搜索文本喵~
@@ -1152,6 +1152,24 @@ func loliaNodeIsOnline(node lolia.Node) bool {
 		// 喵~防御：offline、空值或未知状态均不允许创建隧道喵~
 		return false
 	}
+}
+
+// loliaNodeMatchesProtocolFilter 判断节点是否匹配协议筛选，其中 HTTP 与 HTTPS 合并为一类喵~
+func loliaNodeMatchesProtocolFilter(node lolia.Node, protocol string) bool {
+	// 统一清理协议名大小写和两侧空白喵~
+	normalizedProtocol := strings.ToLower(strings.TrimSpace(protocol))
+	// 喵~防御：空协议表示不做协议筛选，保留所有节点喵~
+	if normalizedProtocol == "" {
+		// 空条件直接匹配喵~
+		return true
+	}
+	// 按主人要求把 HTTP 和 HTTPS 合为同一筛选协议组喵~
+	if normalizedProtocol == "http" || normalizedProtocol == "https" {
+		// 节点支持 HTTP 或 HTTPS 任一协议都算匹配喵~
+		return loliaNodeSupports(node, "http") || loliaNodeSupports(node, "https")
+	}
+	// 其他协议沿用原有的大小写不敏感精确匹配喵~
+	return loliaNodeSupports(node, normalizedProtocol)
 }
 
 // loliaNodeSupports 判断节点是否明确支持指定隧道协议喵~
