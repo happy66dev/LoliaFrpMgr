@@ -657,9 +657,11 @@ func (lp *LoliaPage) accountGroup() GroupBox {
 				},
 			},
 			// 用原生标签展示账号摘要，不额外引入 WebView 喵~
-			Label{AssignTo: &lp.userInfoLabel, Text: "尚未登录"},
+			// 末尾省略避免超长摘要或报错文本撑大主窗口喵~
+			Label{AssignTo: &lp.userInfoLabel, Text: "尚未登录", EllipsisMode: EllipsisEnd},
 			// 状态标签展示加载与错误信息喵~
-			Label{AssignTo: &lp.statusLabel, Text: "请输入 Lolia 访问令牌并保存。"},
+			// 末尾省略并保留完整文本悬停提示，防止超长错误撑宽窗口喵~
+			Label{AssignTo: &lp.statusLabel, Text: "请输入 Lolia 访问令牌并保存。", EllipsisMode: EllipsisEnd},
 		},
 	}
 }
