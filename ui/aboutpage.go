@@ -55,7 +55,7 @@ func (ap *AboutPage) Page() TabPage {
 				Layout:    VBox{MarginsZero: true},
 				Children: []Widget{
 					Label{Text: AppLocalName, Font: res.TextLarge, TextColor: res.ColorDarkBlue},
-					Label{Text: i18n.Sprintf("Version: %s", version.Number)},
+					Label{Text: i18n.Sprintf("Version: %s", version.FullNumber())},
 					Label{Text: i18n.Sprintf("FRP version: %s", version.FRPVersion)},
 					Label{Text: i18n.Sprintf("Built on: %s", version.BuildDate)},
 					Composite{
@@ -137,7 +137,7 @@ func (ap *AboutPage) checkUpdate(showErr bool) {
 				}
 				return
 			}
-			if ap.viewModel.TagName != "" && ap.viewModel.TagName[1:] != version.Number {
+			if ap.viewModel.TagName != "" && ap.viewModel.TagName[1:] != version.FullNumber() {
 				ap.viewModel.NewVersion = true
 			} else {
 				ap.viewModel.NewVersion = false

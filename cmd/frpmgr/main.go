@@ -53,7 +53,7 @@ func main() {
 	}
 	if showVersion {
 		info(ui.AppLocalName, strings.Join([]string{
-			i18n.Sprintf("Version: %s", version.Number),
+			i18n.Sprintf("Version: %s", version.FullNumber()),
 			i18n.Sprintf("FRP version: %s", version.FRPVersion),
 			i18n.Sprintf("Built on: %s", version.BuildDate),
 		}, "\n"))
