@@ -25,15 +25,15 @@ BEGIN \
   BEGIN \
     BLOCK block_id \
     BEGIN \
-      VALUE "CompanyName", "FRP Manager Project" \
+      VALUE "CompanyName", "LoliaFrpMgr Project" \
       VALUE "FileDescription", file_desc \
       VALUE "FileVersion", EXPAND(VERSION_STR) \
-      VALUE "InternalName", "frpmgr" \
-      VALUE "LegalCopyright", "Copyright © FRP Manager Project" \
-      VALUE "OriginalFilename", "frpmgr.exe" \
+      VALUE "InternalName", "LoliaFrpMgr" \
+      VALUE "LegalCopyright", "Copyright © FRP Manager Project; LoliaFrpMgr additions" \
+      VALUE "OriginalFilename", "LoliaFrpMgr.exe" \
       VALUE "ProductName", file_desc \
       VALUE "ProductVersion", EXPAND(VERSION_STR) \
-      VALUE "Comments", "https://github.com/koho/frpmgr" \
+      VALUE "Comments", "Based on https://github.com/koho/frpmgr" \
     END \
   END \
   BLOCK "VarFileInfo" \
@@ -45,37 +45,37 @@ END
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 VERSIONINFO_TEMPLATE(
   "040904B0", 0x0409, 1200,
-  "FRP Manager"
+  "LoliaFrpMgr"
 )
 
 LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 VERSIONINFO_TEMPLATE(
   "080404B0", 0x0804, 1200,
-  "FRP 管理器"
+  "LoliaFrpMgr"
 )
 
 LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 VERSIONINFO_TEMPLATE(
   "040404B0", 0x0404, 1200,
-  "FRP 管理器"
+  "LoliaFrpMgr"
 )
 
 LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
 VERSIONINFO_TEMPLATE(
   "041104B0", 0x0411, 1200,
-  "FRP マネージャ"
+  "LoliaFrpMgr"
 )
 
 LANGUAGE LANG_KOREAN, SUBLANG_DEFAULT
 VERSIONINFO_TEMPLATE(
   "041204B0", 0x0412, 1200,
-  "FRP 관리자"
+  "LoliaFrpMgr"
 )
 
 LANGUAGE LANG_SPANISH, SUBLANG_SPANISH_MODERN
 VERSIONINFO_TEMPLATE(
   "0C0A04B0", 0x0C0A, 1200,
-  "Administrador de FRP"
+  "LoliaFrpMgr"
 )
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
