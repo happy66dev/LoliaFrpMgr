@@ -1,18 +1,34 @@
-# FRP 管理器
-
-[![GitHub Release](https://img.shields.io/github/tag/koho/frpmgr.svg?label=release)](https://github.com/koho/frpmgr/releases)
-[![FRP Version](https://img.shields.io/endpoint?url=https%3A%2F%2Fgo.shields.workers.dev%2Fkoho%2Ffrpmgr%2Fmaster%3Fname%3Dfrp)](https://github.com/fatedier/frp)
-[![GitHub Downloads](https://img.shields.io/github/downloads/koho/frpmgr/total.svg)](https://github.com/koho/frpmgr/releases)
+# LoliaFrpMgr
 
 [English](README.md) | 简体中文
 
-FRP 管理器是一个多节点、图形化反向代理工具，专为 Windows 上的 [FRP](https://github.com/fatedier/frp) 设计。它允许用户轻松设置反向代理，而无需编写配置文件。FRP 管理器提供了一套完整的解决方案，包括编辑器、启动器、状态跟踪和热重载。
+LoliaFrpMgr 是基于 [koho/frpmgr](https://github.com/koho/frpmgr) 的 Windows 原生桌面客户端，沿用其 Go + `lxn/walk` 架构、普通 frp 配置编辑、Windows 服务运行、日志、热重载和开机自启能力，并加入 Lolia FRP 的账号、节点与隧道管理。
 
-该工具的灵感来自于一个常见的用例，我们经常需要组合使用多种工具，包括客户端、配置文件和启动器，以创建一个稳定的服务，将位于 NAT 或防火墙后的本地服务器暴露到互联网。现在，有了 FRP 管理器这个一体化解决方案，您可以在部署反向代理时省去许多繁琐的操作。
+项目以 `frpmgr` 为基础扩展，不替换普通 frp 的配置模型或运行链路。Lolia 专属代码主要位于 `pkg/lolia`、`pkg/loliaimport` 和 `ui/lolia*.go`。
 
-最新版本至少需要 Windows 10 或 Server 2016。请访问 **[Wiki](https://github.com/koho/frpmgr/wiki)** 获取完整指南。
+## Lolia 功能
 
-![screenshot](/docs/screenshot_zh.png)
+- **账号与个人信息：** 支持手工保存旧版用户 JWT 或 OAuth2 访问令牌、使用自己注册的 OAuth2 公共客户端进行设备授权，并查询用户信息、流量与隧道额度。
+- **每日签到：** 在旧版用户 JWT 会话下调用 Lolia 签到接口；OAuth2 会话按官方限制禁用签到并给出说明。
+- **节点信息：** 以原生表格展示节点状态、地区、支持协议、带宽、负载、倍率、实名要求、备注和版本。
+- **创建与删除隧道：** 新建对话框按协议只列出在线且兼容的节点；删除前有不可恢复确认，并汇总部分成功/失败结果。
+- **多隧道运行：** 同一节点下选中的多条隧道合并为一个包含多个 `[[proxies]]` 的配置，由同一个原版 frpc 服务运行；不同节点分别生成配置并并行运行。
+- **原版 frpc 兼容：** 生成的 Lolia 配置是纯标准 frpc TOML，不含 frpmgr 私有字段，并通过 `fatedier/frp` 原版严格模式加载与校验测试。
+
+详细设计见 [LoliaFrpMgr 设计说明](docs/lolia-frpmgr-design.md)，上游来源见 [上游基线](docs/upstreams.md)。
+
+![LoliaFrpMgr 原生界面](docs/screenshots/lolia-tab.png)
+
+## Lolia 开发与验证
+
+```powershell
+go test -tags noweb ./...
+go build -tags noweb -ldflags="-H windowsgui" -o dist\LoliaFrpMgr.exe ./cmd/frpmgr
+```
+
+若需要嵌入图标、管理员清单和版本资源，请先确保 `windres` 在 `PATH` 中，再执行 `$env:FRPMGR_TARGET='amd64'; go run resource.go`。
+
+`noweb` 标签跳过 frp 内嵌 Web 仪表盘资源，不影响 frpmgr 普通配置或 Lolia 管理功能。若需要包含上游 frp Web 资源或构建安装包，可继续使用上游 `build.bat` 流程。
 
 ## 特征
 
