@@ -537,6 +537,10 @@ func (lp *LoliaPage) startOAuthLogin() {
 	var dialog *walk.Dialog
 	// 记录用户是否通过校验并确认喵~
 	accepted := false
+	// 保存对话框关闭前确认的 Client ID，避免关闭后输入框被销毁导致读取为空喵~
+	confirmedClientID := ""
+	// 保存对话框关闭前确认的 scope，避免关闭后输入框被销毁导致读取为空喵~
+	confirmedScope := ""
 	// 创建原生参数对话框喵~
 	dialogWidget := NewBasicDialog(&dialog, "Lolia OAuth2 设备登录", loadIcon(res.IconKey, 32), DataBinder{}, func() {
 		// 清理 Client ID 输入喵~
@@ -548,6 +552,17 @@ func (lp *LoliaPage) startOAuthLogin() {
 			// 返回等待用户填写喵~
 			return
 		}
+		// 读取用户填写或默认的 scope，此时对话框仍存在且输入框仍可读取喵~
+		scope := strings.TrimSpace(scopeEdit.Text())
+		// 喵~防御：scope 留空时使用客户端默认最小权限集喵~
+		if scope == "" {
+			// 使用默认 scope 喵~
+			scope = lolia.DefaultOAuthScope
+		}
+		// 在对话框销毁前保存确认的 Client ID 喵~
+		confirmedClientID = clientID
+		// 在对话框销毁前保存确认的 scope 喵~
+		confirmedScope = scope
 		// 标记参数校验通过喵~
 		accepted = true
 		// 关闭参数对话框，后续授权在后台进行喵~
@@ -585,15 +600,10 @@ func (lp *LoliaPage) startOAuthLogin() {
 		// 直接返回喵~
 		return
 	}
-	// 读取清理后的 Client ID 喵~
-	clientID := strings.TrimSpace(clientIDEdit.Text())
-	// 读取清理后的 scope 喵~
-	scope := strings.TrimSpace(scopeEdit.Text())
-	// 喵~防御：scope 留空时使用客户端默认最小权限集喵~
-	if scope == "" {
-		// 使用默认 scope 喵~
-		scope = lolia.DefaultOAuthScope
-	}
+	// 使用对话框关闭前保存的 Client ID，避免已销毁输入框返回空字符串喵~
+	clientID := confirmedClientID
+	// 使用对话框关闭前保存的 scope 喵~
+	scope := confirmedScope
 	// 保存 Client ID 供 OAuth 刷新和后续登录使用喵~
 	lp.session.OAuthClientID = clientID
 	// 开始异步设备授权登录喵~
