@@ -140,7 +140,7 @@ type LoliaPage struct {
 	tunnelDeleteAction *walk.Action
 	// tunnelStartAction 是启动所选隧道按钮喵~
 	tunnelStartAction *walk.Action
-	// tunnelStopAction 是停止所选隧道所在节点服务的按钮喵~
+	// tunnelStopAction 是停止所选隧道的按钮喵~
 	tunnelStopAction *walk.Action
 
 	// nodes 保存最近一次成功获取的节点快照喵~
@@ -2328,7 +2328,7 @@ func (lp *LoliaPage) startSelectedTunnels() {
 	}()
 }
 
-// stopSelectedTunnels 停止所选隧道所在节点的原版 frpc 服务喵~
+// stopSelectedTunnels 以隧道级停止所选映射：仅禁用所选代理，不停止同节点其他隧道喵~
 func (lp *LoliaPage) stopSelectedTunnels() {
 	// 喵~防御：操作进行中时不重复停止喵~
 	if lp.busy {
@@ -2344,56 +2344,51 @@ func (lp *LoliaPage) stopSelectedTunnels() {
 		// 返回等待用户选择喵~
 		return
 	}
-	// 用集合记录需要停止的节点 ID，避免重复停止同一个服务喵~
-	nodeIDSet := make(map[int]struct{})
-	// 按用户选择顺序保存节点 ID，便于结果说明和问题定位喵~
-	nodeIDs := make([]int, 0, len(selectedIndexes))
-	// 收集选中项缺少节点 ID 等问题喵~
-	problems := make([]string, 0)
-	// 逐个读取选中隧道摘要喵~
+	// 收集所选隧道的摘要快照喵~
+	selectedTunnels := make([]lolia.TunnelSummary, 0, len(selectedIndexes))
+	// 按索引取出隧道摘要喵~
 	for _, selectedIndex := range selectedIndexes {
 		// 喵~防御：跳过已经过期的索引喵~
-		tunnel, ok := lp.tunnelModel.TunnelAt(selectedIndex)
-		// 喵~防御：索引失效时记录问题并继续处理其他选中项喵~
-		if !ok {
-			// 记录已失效的选中项喵~
-			problems = append(problems, "存在已失效的选中项，请刷新后重试")
-			// 继续处理其他选中项喵~
-			continue
-		}
-		// 喵~防御：没有节点 ID 时无法定位本地服务喵~
-		if tunnel.NodeID <= 0 {
-			// 使用备注或隧道名标识问题项喵~
-			displayName := tunnel.Remark
-			// 备注为空时使用隧道名喵~
-			if strings.TrimSpace(displayName) == "" {
-				// 使用隧道名喵~
-				displayName = tunnel.Name
-			}
-			// 记录缺少节点 ID 的问题喵~
-			problems = append(problems, fmt.Sprintf("%s：缺少节点 ID", displayName))
-			// 继续处理其他选中项喵~
-			continue
-		}
-		// 首次遇到该节点时记录顺序喵~
-		if _, exists := nodeIDSet[tunnel.NodeID]; !exists {
-			// 记录节点 ID 喵~
-			nodeIDSet[tunnel.NodeID] = struct{}{}
-			// 追加节点顺序喵~
-			nodeIDs = append(nodeIDs, tunnel.NodeID)
+		if tunnel, ok := lp.tunnelModel.TunnelAt(selectedIndex); ok {
+			// 追加选中的隧道喵~
+			selectedTunnels = append(selectedTunnels, tunnel)
 		}
 	}
-	// 喵~防御：没有有效节点可停止时提示用户喵~
-	if len(nodeIDs) == 0 {
+	// 喵~防御：没有有效隧道时提示用户喵~
+	if len(selectedTunnels) == 0 {
 		// 提示刷新后重试喵~
-		showWarningMessage(lp.Form(), "停止 Lolia 隧道", "没有可停止的有效节点，请刷新后重试。")
-		// 返回喵~
+		showWarningMessage(lp.Form(), "停止 Lolia 隧道", "没有可停止的有效隧道，请刷新后重试。")
+		// 返回等待刷新喵~
 		return
 	}
-	// 明确说明同一节点共用服务，停止会影响该节点下的其他隧道喵~
-	confirmMessage := fmt.Sprintf("确定要停止所选隧道所在的 %d 个节点服务吗？\n\n同一节点的 Lolia 隧道共用一个原版 frpc 服务，停止后该节点下的其他隧道也会停止。本地配置会保留。", len(nodeIDs))
+	// 按节点分组收集所选隧道名，后续只在各自共享配置里禁用它们喵~
+	selectedByNode := make(map[int]map[string]struct{})
+	// 逐条选中隧道收集节点与名称喵~
+	for _, tunnel := range selectedTunnels {
+		// 喵~防御：无效节点或无名称的隧道不参与停止计划喵~
+		if tunnel.NodeID <= 0 || strings.TrimSpace(tunnel.Name) == "" {
+			// 跳过无效项喵~
+			continue
+		}
+		// 初始化该节点的选中名称集合喵~
+		if selectedByNode[tunnel.NodeID] == nil {
+			// 创建节点对应的名称集合喵~
+			selectedByNode[tunnel.NodeID] = make(map[string]struct{})
+		}
+		// 记录标准化后的隧道名喵~
+		selectedByNode[tunnel.NodeID][strings.TrimSpace(tunnel.Name)] = struct{}{}
+	}
+	// 喵~防御：没有可映射到本地配置的有效隧道时提示用户喵~
+	if len(selectedByNode) == 0 {
+		// 提示刷新后重试喵~
+		showWarningMessage(lp.Form(), "停止 Lolia 隧道", "没有可停止的有效隧道，请刷新后重试。")
+		// 返回等待刷新喵~
+		return
+	}
+	// 明确说明只停止所选隧道，不影响同一节点的其他映射喵~
+	confirmMessage := fmt.Sprintf("确定要停止所选的 %d 条隧道吗？\n\n只停止所选隧道的映射，不会影响同一节点下的其他隧道。", len(selectedTunnels))
 	// 喵~防御：用户取消时立即停止喵~
-	if walk.MsgBox(lp.Form(), "停止 Lolia 隧道", confirmMessage, walk.MsgBoxYesNo|walk.MsgBoxIconWarning) == walk.DlgCmdNo {
+	if walk.MsgBox(lp.Form(), "停止 Lolia 隧道", confirmMessage, walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) == walk.DlgCmdNo {
 		// 返回等待用户操作喵~
 		return
 	}
@@ -2403,121 +2398,171 @@ func (lp *LoliaPage) stopSelectedTunnels() {
 		return
 	}
 	// 显示正在停止状态喵~
-	lp.setStatus("正在停止所选隧道所在的节点服务...")
-	// 后台逐个停止节点服务，避免网络或服务操作阻塞事件循环喵~
-	go func() {
-		// 记录成功停止的节点服务数量喵~
-		stoppedNodeCount := 0
-		// 记录当前未运行的节点服务数量喵~
-		alreadyStoppedNodeCount := 0
-		// 逐个停止节点服务喵~
-		for _, nodeID := range nodeIDs {
-			// 记录当前节点的停止结果标记喵~
-			stopped := false
-			// 记录当前节点当前未运行的标记喵~
-			alreadyStopped := false
-			// 记录当前节点是否正在启动或停止中喵~
-			transitioning := false
-			// 记录当前节点查找配置的错误喵~
-			var lookupErr error
-			// 记录当前节点服务停止错误喵~
-			var stopErr error
-			// 把配置查找和服务停止投递回 UI 线程执行，避免跨线程操作控件喵~
-			lp.uiUpdate(func() {
-				// 按节点 ID 查找本地已有的 Lolia 节点服务配置喵~
-				conf, found, err := lp.confPage.confView.loliaProfileForNode(nodeID)
-				// 喵~防御：查找配置失败时记录错误喵~
-				if err != nil {
-					// 保存查找错误喵~
-					lookupErr = err
-					// 返回等待外层记录问题喵~
-					return
-				}
-				// 喵~防御：没有找到本地服务配置时记录为未找到喵~
-				if !found {
-					// 保存未找到错误喵~
-					lookupErr = fmt.Errorf("未找到本地服务配置")
-					// 返回等待外层记录问题喵~
-					return
-				}
-				// 根据配置状态决定是否停止服务喵~
-				switch conf.State {
-				case consts.ConfigStateStarted:
-					// 喵~防御：调用现有服务层停止服务，失败时保留配置并记录错误喵~
-					if err := lp.confPage.detailView.panelView.StopService(conf); err != nil {
-						// 保存停止错误喵~
-						stopErr = err
-						// 返回等待外层记录问题喵~
-						return
-					}
-					// 标记当前节点服务已停止喵~
-					stopped = true
-				case consts.ConfigStateStarting, consts.ConfigStateStopping:
-					// 正在启动或停止中的服务不重复操作喵~
-					transitioning = true
-				default:
-					// 其他状态视为当前未运行喵~
-					alreadyStopped = true
-				}
-			})
-			// 喵~防御：页面已关闭或查找配置失败时记录问题喵~
-			if lookupErr != nil {
-				// 记录当前节点问题喵~
-				problems = append(problems, fmt.Sprintf("节点 %d：%s", nodeID, lookupErr.Error()))
+	lp.setStatus("正在按隧道停止所选映射...")
+	// 记录成功停止的隧道数量喵~
+	stoppedCount := 0
+	// 记录原本已经停止的隧道数量喵~
+	alreadyStoppedCount := 0
+	// 收集处理过程中遇到的部分错误喵~
+	problems := make([]string, 0)
+	// 取得配置视图以便查找共享配置并通知界面刷新喵~
+	confView := lp.confPage.confView
+	// 逐个节点处理所选映射喵~
+	for nodeID, selectedNames := range selectedByNode {
+		// 按稳定节点文件名查找该节点的共享配置喵~
+		conf, found, err := confView.loliaProfileForNode(nodeID)
+		// 喵~防御：查找本地配置失败时记录问题喵~
+		if err != nil {
+			// 记录节点查找错误喵~
+			problems = append(problems, fmt.Sprintf("节点 %d：%s", nodeID, err.Error()))
+			// 继续处理其他节点喵~
+			continue
+		}
+		// 喵~防御：没有本地配置或数据时无法停止映射喵~
+		if !found || conf == nil || conf.Data == nil {
+			// 记录缺少本地配置的问题喵~
+			problems = append(problems, fmt.Sprintf("节点 %d：未找到本地服务配置", nodeID))
+			// 继续处理其他节点喵~
+			continue
+		}
+		// 根据共享服务状态决定是否可以按映射停止喵~
+		switch conf.State {
+		case consts.ConfigStateStarting, consts.ConfigStateStopping:
+			// 服务正在切换状态时避免并发修改喵~
+			problems = append(problems, fmt.Sprintf("节点 %d：服务正在启动或停止中，请稍后重试", nodeID))
+			// 继续处理其他节点喵~
+			continue
+		case consts.ConfigStateStarted:
+			// 服务正在运行时继续按映射禁用所选隧道喵~
+		default:
+			// 服务本就不在运行，所选隧道都按已经停止计数喵~
+			alreadyStoppedCount += len(selectedNames)
+			// 继续处理其他节点喵~
+			continue
+		}
+		// 统计所选映射中仍在启用的条数，以及未选中的启用映射条数喵~
+		activeSelected, activeRemaining := countLoliaActiveProxySelection(conf.Data.Proxies, selectedNames)
+		// 喵~防御：所选映射全部已禁用或不在配置里时无需再次停止喵~
+		if activeSelected == 0 {
+			// 记录为原本已停止喵~
+			alreadyStoppedCount += len(selectedNames)
+			// 继续处理其他节点喵~
+			continue
+		}
+		// 喵~防御：若所选正好是该节点全部启用映射，就停止服务以遵守“不可以禁用所有映射”喵~
+		if activeRemaining == 0 {
+			// 调用现有服务层停止整个节点服务，但此时节点内没有其他运行映射会受影响喵~
+			if err := lp.confPage.detailView.panelView.StopService(conf); err != nil {
+				// 记录节点停止失败原因喵~
+				problems = append(problems, fmt.Sprintf("节点 %d 停止服务失败：%s", nodeID, err.Error()))
 				// 继续处理其他节点喵~
 				continue
 			}
-			// 喵~防御：停止服务失败时记录问题喵~
-			if stopErr != nil {
-				// 记录当前节点停止错误喵~
-				problems = append(problems, fmt.Sprintf("节点 %d 停止失败：%s", nodeID, stopErr.Error()))
-				// 继续处理其他节点喵~
+			// 累加成功停止的启用所选隧道数喵~
+			stoppedCount += activeSelected
+			// 累加原本已禁用的所选隧道数喵~
+			alreadyStoppedCount += len(selectedNames) - activeSelected
+			// 已完成该节点处理喵~
+			continue
+		}
+		// 还有至少一条其他启用映射时只禁用所选映射，保留服务继续运行喵~
+		for _, proxy := range conf.Data.Proxies {
+			// 喵~防御：跳过损坏的空代理喵~
+			if proxy == nil {
+				// 继续下一个代理喵~
 				continue
 			}
-			// 喵~防御：正在启动或停止中的服务需要用户稍后重试喵~
-			if transitioning {
-				// 记录状态切换中的问题喵~
-				problems = append(problems, fmt.Sprintf("节点 %d：服务正在启动或停止中，请稍后重试", nodeID))
-				// 继续处理其他节点喵~
-				continue
-			}
-			// 喵~防御：当前未运行的服务不误报为刚刚停止喵~
-			if alreadyStopped {
-				// 增加未运行节点计数喵~
-				alreadyStoppedNodeCount++
-				// 继续处理其他节点喵~
-				continue
-			}
-			// 记录成功停止的节点服务数量喵~
-			if stopped {
-				// 增加成功停止计数喵~
-				stoppedNodeCount++
+			// 仅对本次选中的代理设置禁用标记喵~
+			if _, selected := selectedNames[strings.TrimSpace(proxy.Name)]; selected {
+				// 禁用选中的映射喵~
+				proxy.Disabled = true
 			}
 		}
-		// 回到 UI 线程更新状态和结果提示喵~
-		lp.uiUpdate(func() {
-			// 结束互斥操作喵~
-			lp.endBusy()
-			// 喵~防御：存在问题时明确报告已停止数量和问题喵~
-			if len(problems) > 0 {
-				// 构造部分成功摘要喵~
-				summary := fmt.Sprintf("已停止 %d 个节点服务，仍存在问题：%s", stoppedNodeCount, strings.Join(problems, "；"))
-				// 显示部分失败消息喵~
-				showWarningMessage(lp.Form(), "停止 Lolia 隧道", summary)
-			} else if stoppedNodeCount == 0 {
-				// 所有节点服务当前都未运行时给出说明喵~
-				showInfoMessage(lp.Form(), "停止 Lolia 隧道", "所选节点服务当前未在运行。")
-			} else if alreadyStoppedNodeCount > 0 {
-				// 说明已停止数量和原本未运行数量喵~
-				showInfoMessage(lp.Form(), "停止 Lolia 隧道", fmt.Sprintf("已停止 %d 个节点服务，另有 %d 个当前未运行。", stoppedNodeCount, alreadyStoppedNodeCount))
-			} else {
-				// 显示全部停止成功消息喵~
-				showInfoMessage(lp.Form(), "停止 Lolia 隧道", fmt.Sprintf("已停止 %d 个节点服务。", stoppedNodeCount))
+		// 保存修改后的共享配置喵~
+		if err := conf.Save(); err != nil {
+			// 记录保存失败原因喵~
+			problems = append(problems, fmt.Sprintf("节点 %d 保存配置失败：%s", nodeID, err.Error()))
+			// 继续处理其他节点喵~
+			continue
+		}
+		// 找到该配置在列表里的索引，刷新代理表展示的禁用状态喵~
+		editedIndex := -1
+		// 逐项比较指针找出当前配置喵~
+		for index, item := range confView.model.items {
+			// 找到同一条配置时记录索引喵~
+			if item == conf {
+				// 保存索引喵~
+				editedIndex = index
+				// 结束查找喵~
+				break
 			}
-			// 刷新 Lolia 列表喵~
-			lp.refreshAll()
-		})
-	}()
+		}
+		// 通知配置页该行已更新并重建当前代理表喵~
+		if editedIndex >= 0 {
+			// 发布行编辑事件刷新代理表与 Lolia 徽标喵~
+			confView.model.PublishRowEdited(editedIndex)
+		}
+		// 热重载仍在运行的 frpc 服务，让所选映射下线而其他映射继续运行喵~
+		if err := services.ReloadService(conf.Path); err != nil {
+			// 记录热重载失败原因喵~
+			problems = append(problems, fmt.Sprintf("节点 %d 重载配置失败：%s", nodeID, err.Error()))
+			// 继续处理其他节点喵~
+			continue
+		}
+		// 累加成功停止的启用所选隧道数喵~
+		stoppedCount += activeSelected
+		// 累加原本已禁用的所选隧道数喵~
+		alreadyStoppedCount += len(selectedNames) - activeSelected
+	}
+	// 结束互斥操作喵~
+	lp.endBusy()
+	// 喵~防御：存在问题时明确报告已停止数量和问题喵~
+	if len(problems) > 0 {
+		// 构造部分成功摘要喵~
+		summary := fmt.Sprintf("已停止 %d 条隧道，仍存在问题：%s", stoppedCount, strings.Join(problems, "；"))
+		// 显示部分失败提示喵~
+		showWarningMessage(lp.Form(), "停止 Lolia 隧道", summary)
+	} else if stoppedCount == 0 {
+		// 所有所选隧道当前都不在运行时给出说明喵~
+		showInfoMessage(lp.Form(), "停止 Lolia 隧道", "所选隧道当前未在运行。")
+	} else if alreadyStoppedCount > 0 {
+		// 说明已停止数量和原本未运行数量喵~
+		showInfoMessage(lp.Form(), "停止 Lolia 隧道", fmt.Sprintf("已停止 %d 条隧道，另有 %d 条当前未运行。", stoppedCount, alreadyStoppedCount))
+	} else {
+		// 显示全部停止成功消息喵~
+		showInfoMessage(lp.Form(), "停止 Lolia 隧道", fmt.Sprintf("已停止 %d 条隧道。", stoppedCount))
+	}
+	// 刷新 Lolia 列表和本地状态徽标喵~
+	lp.refreshAll()
+}
+
+// countLoliaActiveProxySelection 统计所选映射中启用数和未选中的启用映射数，供隧道级停止决策喵~
+func countLoliaActiveProxySelection(proxies []*config.Proxy, selectedNames map[string]struct{}) (int, int) {
+	// 记录所选且启用的映射数量喵~
+	activeSelected := 0
+	// 记录未选中的启用映射数量喵~
+	activeRemaining := 0
+	// 逐个检查当前节点配置里的代理喵~
+	for _, proxy := range proxies {
+		// 喵~防御：跳过空代理与已禁用的映射喵~
+		if proxy == nil || proxy.Disabled {
+			// 继续下一个代理喵~
+			continue
+		}
+		// 清理代理名两侧空白用于匹配选中集合喵~
+		proxyName := strings.TrimSpace(proxy.Name)
+		// 判断该启用代理是否被本次选中喵~
+		if _, selected := selectedNames[proxyName]; selected {
+			// 统计选中的启用映射喵~
+			activeSelected++
+			// 继续下一个代理喵~
+			continue
+		}
+		// 统计其他保持启用的映射喵~
+		activeRemaining++
+	}
+	// 返回所选启用数和未选中启用数喵~
+	return activeSelected, activeRemaining
 }
 
 // oauthSessionExpiresAt 计算 OAuth2 到期时间，供会话持久化喵~
