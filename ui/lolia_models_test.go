@@ -359,12 +359,12 @@ func TestLoliaNodeModelFilterAndSort(t *testing.T) {
 	}
 	// 清除筛选以验证排序喵~
 	model.SetFilter(loliaNodeFilter{})
-	// 勾选需实名标签后只应留下需要实名认证的节点喵~
-	model.SetFilter(loliaNodeFilter{NeedKYC: true})
-	// 核对需实名标签过滤结果喵~
-	if model.RowCount() != 1 {
-		// 需实名标签过滤数量错误喵~
-		t.Fatalf("需实名节点行数 = %d，期望 1", model.RowCount())
+	// 勾选无需实名筛选后只应留下不要求实名认证的节点喵~
+	model.SetFilter(loliaNodeFilter{WithoutKYC: true})
+	// 核对无需实名筛选过滤结果喵~
+	if model.RowCount() != 2 {
+		// 无需实名筛选数量错误喵~
+		t.Fatalf("无需实名节点行数 = %d，期望 2", model.RowCount())
 	}
 	// 勾选大流量标签后只应留下大流量节点喵~
 	model.SetFilter(loliaNodeFilter{HighTraffic: true})
@@ -590,11 +590,11 @@ func TestLoliaTunnelBadgesAndGrouping(t *testing.T) {
 	}
 	// 准备五个状态分组的预期顺序和数量文本喵~
 	expectedStatusGroups := []string{
-		"状态：本机正在跑（1）",
-		"状态：本机已导入 · 未启动（1）",
-		"状态：非本机 · 在线（1）",
-		"状态：非本机 · 离线（2）",
-		"状态：frp 节点离线（1）",
+		"▾ 状态：本机正在跑（1）",
+		"▾ 状态：本机已导入 · 未启动（1）",
+		"▾ 状态：非本机 · 在线（1）",
+		"▾ 状态：非本机 · 离线（2）",
+		"▾ 状态：frp 节点离线（1）",
 	}
 	// 收集实际分组标题喵~
 	actualStatusGroups := make([]string, 0)
@@ -638,7 +638,7 @@ func TestLoliaTunnelBadgesAndGrouping(t *testing.T) {
 		}
 	}
 	// 准备协议分组按筛选顺序排列的预期文本喵~
-	expectedProtocolGroups := []string{"协议：TCP（3）", "协议：UDP（1）", "协议：HTTP（1）", "协议：HTTPS（1）"}
+	expectedProtocolGroups := []string{"▾ 协议：TCP（3）", "▾ 协议：UDP（1）", "▾ 协议：HTTP（1）", "▾ 协议：HTTPS（1）"}
 	// 核对协议分组顺序和数量喵~
 	if strings.Join(actualProtocolGroups, "|") != strings.Join(expectedProtocolGroups, "|") {
 		// 协议分组应按常用协议顺序展示喵~
@@ -762,5 +762,141 @@ func TestLoliaNodeStatusBadgeText(t *testing.T) {
 	if got := model.Value(99, 2); got != "" {
 		// 越界行返回非空值会误导表格绘制喵~
 		t.Fatalf("越界节点行 Value = %v，期望空字符串", got)
+	}
+}
+
+// TestLoliaNodeProtocolFilter 验证节点协议筛选的归一化、匹配与清空恢复喵~
+func TestLoliaNodeProtocolFilter(t *testing.T) {
+	// 创建节点模型并准备支持不同协议的测试节点喵~
+	model := newLoliaNodeModel()
+	// 设置三种协议能力的节点供筛选验证喵~
+	model.SetNodes([]lolia.Node{
+		{ID: 1, Name: "tcp-only", Status: "online", SupportedProtocols: []string{"TCP"}},
+		{ID: 2, Name: "udp-only", Status: "online", SupportedProtocols: []string{"udp"}},
+		{ID: 3, Name: "both", Status: "online", SupportedProtocols: []string{"tcp", "UDP"}},
+	})
+	// 准备大小写、空白、未知协议与全部协议的用例喵~
+	testCases := []struct {
+		protocol string
+		want     int
+	}{
+		{"tcp", 2},
+		{" UDP ", 2},
+		{"http", 0},
+		{"", 3},
+	}
+	// 逐个核对协议筛选后的节点数量喵~
+	for _, testCase := range testCases {
+		// 设置当前协议筛选条件喵~
+		model.SetFilter(loliaNodeFilter{Protocol: testCase.protocol})
+		// 核对筛选结果数量喵~
+		if model.RowCount() != testCase.want {
+			// 协议筛选数量错误会让用户找不到可用节点喵~
+			t.Fatalf("协议 %q 筛选节点行数 = %d，期望 %d", testCase.protocol, model.RowCount(), testCase.want)
+		}
+	}
+	// 协议和关键字组合筛选时应只留下匹配的节点喵~
+	model.SetFilter(loliaNodeFilter{Protocol: "tcp", Query: "only"})
+	// 核对组合筛选只剩 tcp-only 节点喵~
+	if model.RowCount() != 1 {
+		// 组合筛选没有同时生效喵~
+		t.Fatalf("协议与关键字组合筛选节点行数 = %d，期望 1", model.RowCount())
+	}
+	// 取得唯一节点并核对组合筛选结果确实是 tcp-only 节点喵~
+	if node, ok := model.NodeAt(0); !ok || node.Name != "tcp-only" {
+		// 组合筛选结果与预期节点不一致喵~
+		t.Fatalf("协议与关键字组合筛选结果 = %+v，ok=%v", node, ok)
+	}
+	// 清空协议和关键字后应恢复全部节点喵~
+	model.SetFilter(loliaNodeFilter{})
+	// 核对清空筛选后的行数喵~
+	if model.RowCount() != 3 {
+		// 清空协议筛选后不应丢失节点喵~
+		t.Fatalf("清空协议筛选后节点行数 = %d，期望 3", model.RowCount())
+	}
+}
+
+// TestLoliaTunnelGroupCollapse 验证隧道分组折叠、筛选保留与切换维度重置喵~
+func TestLoliaTunnelGroupCollapse(t *testing.T) {
+	// 创建隧道模型并准备两种协议的测试隧道喵~
+	model := newLoliaTunnelModel()
+	// 设置 TCP 和 UDP 各一条隧道喵~
+	model.SetTunnels([]lolia.TunnelSummary{
+		{Name: "tcp-selected", Type: "tcp"},
+		{Name: "udp-selected", Type: "udp"},
+	})
+	// 按协议分组应得到两个分组标题和两条隧道喵~
+	model.SetGroupBy("protocol")
+	// 核对分组初始为展开状态喵~
+	if model.RowCount() != 4 {
+		// 初始行数错误会影响折叠验证喵~
+		t.Fatalf("按协议分组初始行数 = %d，期望 4", model.RowCount())
+	}
+	// 取得第一行 TCP 分组标题喵~
+	firstHeader := model.RowAt(0)
+	// 核对初始标题带展开指示符喵~
+	if firstHeader == nil || !firstHeader.isGroup || !strings.HasPrefix(firstHeader.groupTitle, "▾ ") {
+		// 展开指示符缺失会降低分组可发现性喵~
+		t.Fatalf("初始分组标题 = %+v", firstHeader)
+	}
+	// 切换第一行 TCP 分组为折叠状态喵~
+	if !model.ToggleTunnelGroup(0) {
+		// 合法分组标题行应能切换折叠喵~
+		t.Fatalf("切换 TCP 分组折叠失败")
+	}
+	// 折叠后 TCP 组内隧道行被隐藏，总行数应减少一条喵~
+	if model.RowCount() != 3 {
+		// 折叠后行数不符合预期喵~
+		t.Fatalf("折叠 TCP 分组后行数 = %d，期望 3", model.RowCount())
+	}
+	// 取得折叠后的 TCP 分组标题喵~
+	collapsedHeader := model.RowAt(0)
+	// 核对折叠标题带向右指示符喵~
+	if collapsedHeader == nil || collapsedHeader.groupTitle != "▸ 协议：TCP（1）" {
+		// 折叠指示符不正确会让用户困惑喵~
+		t.Fatalf("折叠分组标题 = %+v", collapsedHeader)
+	}
+	// 筛选只剩 UDP 可见时，TCP 标题暂时消失但折叠状态应保存喵~
+	model.SetFilter(loliaTunnelFilter{Query: "udp"})
+	// UDP 分组含标题和一条隧道共两行喵~
+	if model.RowCount() != 2 {
+		// 筛选 UDP 后行数错误喵~
+		t.Fatalf("筛选 UDP 后行数 = %d，期望 2", model.RowCount())
+	}
+	// 清空筛选后应恢复两个分组标题，且 TCP 标题仍处于折叠状态喵~
+	model.SetFilter(loliaTunnelFilter{})
+	// 核对筛选切换后保留了折叠状态喵~
+	if model.RowCount() != 3 {
+		// 筛选后折叠状态丢失喵~
+		t.Fatalf("清空筛选后行数 = %d，期望 3", model.RowCount())
+	}
+	// 喵~防御：非分组标题行与越界索引不应切换折叠喵~
+	if model.ToggleTunnelGroup(2) || model.ToggleTunnelGroup(999) || model.ToggleTunnelGroup(-1) {
+		// 非法行不应改变任何分组状态喵~
+		t.Fatalf("非分组标题行或越界行不应切换折叠")
+	}
+	// 再次切换 TCP 分组标题应恢复展开喵~
+	if !model.ToggleTunnelGroup(0) {
+		// 折叠中的标题行应能再次切换喵~
+		t.Fatalf("再次切换 TCP 分组展开失败")
+	}
+	// 展开后应恢复两条分组标题和两条隧道共四行喵~
+	if model.RowCount() != 4 {
+		// 展开后行数错误喵~
+		t.Fatalf("展开 TCP 分组后行数 = %d，期望 4", model.RowCount())
+	}
+	// 再次折叠 TCP 分组并切换分组维度，验证折叠状态会重置喵~
+	if !model.ToggleTunnelGroup(0) {
+		// 验证重置前需要先折叠成功喵~
+		t.Fatalf("切换重置前折叠 TCP 分组失败")
+	}
+	// 切换到按节点分组喵~
+	model.SetGroupBy("node")
+	// 再切回按协议分组喵~
+	model.SetGroupBy("protocol")
+	// 切换分组维度后新维度应默认展开为四行喵~
+	if model.RowCount() != 4 {
+		// 旧折叠状态串到新分组维度会影响展示喵~
+		t.Fatalf("切换分组维度后行数 = %d，期望 4", model.RowCount())
 	}
 }

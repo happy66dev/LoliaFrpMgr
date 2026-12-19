@@ -46,6 +46,12 @@ var loliaTunnelFilterValues = []string{"", "tcp", "udp", "http", "https"}
 // loliaTunnelFilterTitles 是隧道类型标签显示文本，与内部值顺序一致喵~
 var loliaTunnelFilterTitles = []any{"全部类型", "TCP", "UDP", "HTTP", "HTTPS"}
 
+// loliaNodeProtocolFilterValues 是节点协议筛选的内部值，首项表示全部协议喵~
+var loliaNodeProtocolFilterValues = []string{"", "tcp", "udp", "http", "https"}
+
+// loliaNodeProtocolFilterTitles 是节点协议筛选显示文本，与内部值顺序一致喵~
+var loliaNodeProtocolFilterTitles = []any{"全部协议", "TCP", "UDP", "HTTP", "HTTPS"}
+
 // loliaTunnelGroupValues 是隧道分组维度的内部值，首项表示不分组喵~
 var loliaTunnelGroupValues = []string{"", "node", "status", "protocol"}
 
@@ -93,14 +99,16 @@ type LoliaPage struct {
 	nodeFilterEdit *walk.LineEdit
 	// nodeOnlineOnlyCheck 控制节点表是否只显示在线节点喵~
 	nodeOnlineOnlyCheck *walk.CheckBox
-	// nodeNeedKYCCheck 控制节点表是否只显示需要实名认证的节点喵~
-	nodeNeedKYCCheck *walk.CheckBox
+	// nodeNoKYCCheck 控制节点表是否只显示无需实名认证的节点喵~
+	nodeNoKYCCheck *walk.CheckBox
 	// nodeHighTrafficCheck 控制节点表是否只显示大流量节点喵~
 	nodeHighTrafficCheck *walk.CheckBox
 	// nodeRegionCombo 选择节点地区标签，首项表示全部区域喵~
 	nodeRegionCombo *walk.ComboBox
 	// nodeRegionCodes 与地区下拉框索引一一对应，空字符串表示全部区域喵~
 	nodeRegionCodes []string
+	// nodeTypeCombo 选择节点支持的协议，首项表示全部协议喵~
+	nodeTypeCombo *walk.ComboBox
 	// tunnelFilterEdit 是隧道表搜索框喵~
 	tunnelFilterEdit *walk.LineEdit
 	// tunnelOnlineOnlyCheck 控制隧道表是否只显示在线隧道喵~
@@ -266,7 +274,7 @@ func (lp *LoliaPage) showPanel(index int) {
 // onNodeFilterChanged 在节点搜索或在线、实名、大流量、地区标签变化时刷新节点表喵~
 func (lp *LoliaPage) onNodeFilterChanged() {
 	// 喵~防御：筛选控件或模型尚未创建时不处理事件喵~
-	if lp.nodeModel == nil || lp.nodeFilterEdit == nil || lp.nodeOnlineOnlyCheck == nil || lp.nodeNeedKYCCheck == nil || lp.nodeHighTrafficCheck == nil || lp.nodeRegionCombo == nil {
+	if lp.nodeModel == nil || lp.nodeFilterEdit == nil || lp.nodeOnlineOnlyCheck == nil || lp.nodeNoKYCCheck == nil || lp.nodeHighTrafficCheck == nil || lp.nodeRegionCombo == nil || lp.nodeTypeCombo == nil {
 		// 直接返回喵~
 		return
 	}
@@ -276,12 +284,14 @@ func (lp *LoliaPage) onNodeFilterChanged() {
 		Query: lp.nodeFilterEdit.Text(),
 		// 在线标签只在复选框明确勾选时生效喵~
 		OnlineOnly: lp.nodeOnlineOnlyCheck.CheckState() == walk.CheckChecked,
-		// 需实名标签只在复选框明确勾选时生效喵~
-		NeedKYC: lp.nodeNeedKYCCheck.CheckState() == walk.CheckChecked,
+		// 无需实名筛选只在复选框明确勾选时生效喵~
+		WithoutKYC: lp.nodeNoKYCCheck.CheckState() == walk.CheckChecked,
 		// 大流量标签只在复选框明确勾选时生效喵~
 		HighTraffic: lp.nodeHighTrafficCheck.CheckState() == walk.CheckChecked,
 		// 地区标签读取下拉框当前选中值，空字符串表示全部区域喵~
 		RegionCode: lp.selectedNodeRegion(),
+		// 协议标签读取下拉框当前选中值，空字符串表示全部协议喵~
+		Protocol: lp.selectedNodeProtocolFilter(),
 	})
 	// 筛选后选中行可能变化，重新计算按钮状态喵~
 	lp.updateActionStates()
@@ -325,6 +335,24 @@ func (lp *LoliaPage) selectedNodeRegion() string {
 	}
 	// 返回与索引对应的地区代码喵~
 	return lp.nodeRegionCodes[selectedIndex]
+}
+
+// selectedNodeProtocolFilter 返回节点协议标签下拉框当前选中的协议值喵~
+func (lp *LoliaPage) selectedNodeProtocolFilter() string {
+	// 喵~防御：协议下拉框尚未创建时不读取当前索引喵~
+	if lp.nodeTypeCombo == nil {
+		// 返回空字符串表示全部协议喵~
+		return ""
+	}
+	// 读取协议下拉框当前索引喵~
+	selectedIndex := lp.nodeTypeCombo.CurrentIndex()
+	// 喵~防御：索引越界或尚未选择时回退到全部协议喵~
+	if selectedIndex < 0 || selectedIndex >= len(loliaNodeProtocolFilterValues) {
+		// 返回空字符串表示全部协议喵~
+		return ""
+	}
+	// 返回与索引对应的内部协议值喵~
+	return loliaNodeProtocolFilterValues[selectedIndex]
 }
 
 // selectedTunnelTypeFilter 返回隧道类型标签下拉框当前选中的协议值喵~
@@ -374,6 +402,20 @@ func (lp *LoliaPage) onTunnelGroupChanged() {
 	lp.tunnelModel.SetGroupBy(lp.selectedTunnelGroup())
 	// 分组变化后选中行可能变化，重新计算按钮状态喵~
 	lp.updateActionStates()
+}
+
+// onTunnelItemActivated 在双击或回车分组标题时折叠或展开该组喵~
+func (lp *LoliaPage) onTunnelItemActivated() {
+	// 喵~防御：模型或表格尚未创建时不处理激活事件喵~
+	if lp.tunnelModel == nil || lp.tunnelTable == nil {
+		// 直接返回喵~
+		return
+	}
+	// 尝试切换当前激活行的分组折叠状态喵~
+	if lp.tunnelModel.ToggleTunnelGroup(lp.tunnelTable.CurrentIndex()) {
+		// 折叠后组内行可能不再可见，刷新按钮状态喵~
+		lp.updateActionStates()
+	}
 }
 
 // styleNodeCell 为节点表的状态列设置 √/× 徽标文字颜色喵~
@@ -706,12 +748,12 @@ func (lp *LoliaPage) nodePanelView() Composite {
 								// 勾选变化时立即刷新节点表喵~
 								OnCheckedChanged: lp.onNodeFilterChanged,
 							},
-							// 需实名标签只显示需要实名认证的节点喵~
+							// 无需实名筛选只显示不要求实名认证的节点喵~
 							CheckBox{
 								// 保存复选框引用，供事件处理读取勾选状态喵~
-								AssignTo: &lp.nodeNeedKYCCheck,
-								// 中文标签明确对应节点的 need_kyc 字段喵~
-								Text: "需实名",
+								AssignTo: &lp.nodeNoKYCCheck,
+								// 中文标签对应节点的 need_kyc 字段取反结果喵~
+								Text: "无需实名",
 								// 勾选变化时立即刷新节点表喵~
 								OnCheckedChanged: lp.onNodeFilterChanged,
 							},
@@ -737,6 +779,21 @@ func (lp *LoliaPage) nodePanelView() Composite {
 								// 给地区代码留出足够宽度喵~
 								MinSize: Size{Width: 110},
 								// 切换地区时立即刷新节点表喵~
+								OnCurrentIndexChanged: lp.onNodeFilterChanged,
+							},
+							// 协议标签标题喵~
+							Label{Text: "协议:"},
+							// 协议标签下拉框显示全部协议和四种节点支持协议喵~
+							ComboBox{
+								// 保存协议下拉框引用，供读取当前协议筛选使用喵~
+								AssignTo: &lp.nodeTypeCombo,
+								// 值使用 API 小写协议名，显示使用大写标题喵~
+								Model:         NewListModel(loliaNodeProtocolFilterValues, loliaNodeProtocolFilterTitles...),
+								DisplayMember: "Title",
+								BindingMember: "Value",
+								// 给协议名称留出足够宽度喵~
+								MinSize: Size{Width: 110},
+								// 切换协议时立即刷新节点表喵~
 								OnCurrentIndexChanged: lp.onNodeFilterChanged,
 							},
 							// 弹性空白把标签行剩余空间留在右侧喵~
@@ -917,6 +974,8 @@ func (lp *LoliaPage) tunnelPanelView() Composite {
 								// 切换分组维度时立即刷新隧道表喵~
 								OnCurrentIndexChanged: lp.onTunnelGroupChanged,
 							},
+							// 提示用户可以用分组标题切换折叠状态喵~
+							Label{Text: "双击或回车分组标题可折叠/展开"},
 							// 弹性空白把标签行剩余空间留在右侧喵~
 							HSpacer{},
 						},
@@ -979,6 +1038,8 @@ func (lp *LoliaPage) OnCreate() {
 	lp.tokenKind = lolia.TokenKindLegacyJWT
 	// 把令牌类型下拉框同步到默认项喵~
 	lp.tokenKindCombo.SetCurrentIndex(0)
+	// 节点协议标签默认显示全部协议喵~
+	lp.nodeTypeCombo.SetCurrentIndex(0)
 	// 隧道类型标签默认显示全部类型喵~
 	lp.tunnelTypeCombo.SetCurrentIndex(0)
 	// 隧道分组默认显示不分组喵~
@@ -995,6 +1056,8 @@ func (lp *LoliaPage) OnCreate() {
 	lp.nodeTable.CurrentIndexChanged().Attach(lp.updateActionStates)
 	// 隧道多选变化时更新删除、启动与停止按钮喵~
 	lp.tunnelTable.SelectedIndexesChanged().Attach(lp.updateActionStates)
+	// 双击或回车分组标题时折叠或展开该组喵~
+	lp.tunnelTable.ItemActivated().Attach(lp.onTunnelItemActivated)
 	// 配置服务状态变化时刷新隧道状态徽标喵~
 	if lp.confPage != nil && lp.confPage.confView != nil && lp.confPage.confView.model != nil {
 		// 监听配置列表的服务状态变化喵~
