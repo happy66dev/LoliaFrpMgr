@@ -1989,6 +1989,8 @@ func (lp *LoliaPage) startSelectedTunnels() {
 		Remark string
 		// Disabled 表示该代理当前是否被禁用喵~
 		Disabled bool
+		// ServiceStarted 表示读取快照时所在节点服务是否正在运行喵~
+		ServiceStarted bool
 	}
 	// 喵~防御：操作进行中时不重复启动喵~
 	if lp.busy {
@@ -2076,6 +2078,8 @@ func (lp *LoliaPage) startSelectedTunnels() {
 				Remark: strings.TrimSpace(existingDisplayNames[proxyName]),
 				// 保存原有禁用状态喵~
 				Disabled: proxy.Disabled,
+				// 保存该节点服务是否正在运行，供隧道级启动时判断是否要阻止其他映射被一起拉起喵~
+				ServiceStarted: existingConf.State == consts.ConfigStateStarted,
 			})
 		}
 	}
@@ -2212,8 +2216,8 @@ func (lp *LoliaPage) startSelectedTunnels() {
 				})
 				// 记录该旧代理已加入来源喵~
 				seenNames[existing.Name] = true
-				// 旧代理原本禁用时在重建后继续保持禁用喵~
-				if existing.Disabled {
+				// 旧代理原本禁用，或服务原本未运行时，重建后保持禁用且不随本次启动被拉起喵~
+				if existing.Disabled || !existing.ServiceStarted {
 					// 初始化该节点的禁用代理集合喵~
 					if existingDisabledByNode[nodeID] == nil {
 						// 创建禁用代理集合喵~
