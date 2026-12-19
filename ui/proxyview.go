@@ -5,6 +5,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	frpconfig "github.com/fatedier/frp/pkg/config"
 	"github.com/lxn/walk"
@@ -35,18 +36,22 @@ type ProxyView struct {
 	tracker *ProxyTracker
 
 	// Actions
-	newAction             *walk.Action
-	portAction            *walk.Action
-	rdAction              *walk.Action
-	sshAction             *walk.Action
-	webAction             *walk.Action
-	vncAction             *walk.Action
-	ftpAction             *walk.Action
-	httpFileAction        *walk.Action
-	proxyServerAction     *walk.Action
-	editAction            *walk.Action
-	deleteAction          *walk.Action
-	toggleAction          *walk.Action
+	newAction         *walk.Action
+	portAction        *walk.Action
+	rdAction          *walk.Action
+	sshAction         *walk.Action
+	webAction         *walk.Action
+	vncAction         *walk.Action
+	ftpAction         *walk.Action
+	httpFileAction    *walk.Action
+	proxyServerAction *walk.Action
+	editAction        *walk.Action
+	deleteAction      *walk.Action
+	toggleAction      *walk.Action
+	// toggleHintActive 表示“禁用”按钮当前因只剩最后一条启用映射而不可用喵~
+	toggleHintActive bool
+	// toggleTooltipShown 记录当前是否已显示“禁用”按钮的悬停提示喵~
+	toggleTooltipShown    bool
 	copyAction            *walk.Action
 	clipboardImportAction *walk.Action
 }
@@ -81,6 +86,8 @@ func (pv *ProxyView) OnCreate() {
 		}
 	})
 	pv.table.SelectedIndexesChanged().Attach(pv.switchToggleAction)
+	// 鼠标移动时按命中的工具栏按钮精确显示或清除提示，避免上下移等按钮也显示喵~
+	pv.toolbar.MouseMove().Attach(pv.onToolbarMouseMove)
 	// 选中代理变化后重新应用 Lolia 受管配置的限制喵~
 	pv.table.SelectedIndexesChanged().Attach(pv.applyLoliaRestrictions)
 	// 数据绑定重置或配置切换后重新应用 Lolia 受管配置的限制喵~
@@ -731,14 +738,61 @@ func (pv *ProxyView) onMove(delta int) {
 // cannotDisableAllProxiesHint 是“禁用”按钮因只剩最后一条启用映射而不可用时的悬停提示喵~
 const cannotDisableAllProxiesHint = "你可以停止配置来禁用所有映射"
 
+// onToolbarMouseMove 只在鼠标悬停置灰的“禁用”按钮时显示提示，其他工具按钮不提示喵~
+func (pv *ProxyView) onToolbarMouseMove(x, y int, button walk.MouseButton) {
+	// 喵~防御：工具栏尚未创建时不处理鼠标移动喵~
+	if pv == nil || pv.toolbar == nil {
+		// 直接返回喵~
+		return
+	}
+	// 默认不显示提示喵~
+	showHint := false
+	// 只有“禁用”按钮因最后一条启用映射规则置灰时才考虑显示提示喵~
+	if pv.toggleHintActive {
+		// 使用工具栏客户区坐标做按钮命中测试喵~
+		point := win.POINT{X: int32(x), Y: int32(y)}
+		// TB_HITTEST 返回鼠标下方的按钮索引，失败时为 -1喵~
+		hitIndex := int(int32(pv.toolbar.SendMessage(win.TB_HITTEST, 0, uintptr(unsafe.Pointer(&point)))))
+		// 喵~防御：索引合法时再取按钮动作做比较喵~
+		if hitIndex >= 0 {
+			// 取得工具栏当前动作列表喵~
+			actions := pv.toolbar.Actions()
+			// 只有命中“禁用”动作才显示提示，上下移等其他按钮不提示喵~
+			if hitIndex < actions.Len() && actions.At(hitIndex) == pv.toggleAction {
+				// 命中禁用按钮时显示提示喵~
+				showHint = true
+			}
+		}
+	}
+	// 喵~防御：提示状态未变化时不重复设置，避免鼠标移动不断重置 tooltip 喵~
+	if showHint == pv.toggleTooltipShown {
+		// 状态相同直接返回喵~
+		return
+	}
+	// 记录新的提示显示状态喵~
+	pv.toggleTooltipShown = showHint
+	// 悬停命中时显示提示，否则清空提示喵~
+	if showHint {
+		// 显示“你可以停止配置来禁用所有映射”喵~
+		_ = pv.toolbar.SetToolTipText(cannotDisableAllProxiesHint)
+	} else {
+		// 移出禁用按钮后清除提示喵~
+		_ = pv.toolbar.SetToolTipText("")
+	}
+}
+
 // switchToggleAction updates the toggle action based on the current selected proxies
 func (pv *ProxyView) switchToggleAction() {
 	indexes := pv.table.SelectedIndexes()
 	// 每次选中变化先清除旧的悬停提示，避免提示残留喵~
-	if pv.toolbar != nil {
+	if pv.toggleTooltipShown && pv.toolbar != nil {
 		// 清空工具栏提示文本喵~
 		_ = pv.toolbar.SetToolTipText("")
 	}
+	// 重置提示显示状态喵~
+	pv.toggleTooltipShown = false
+	// 重置按钮是否因最后一条启用映射而置灰的状态喵~
+	pv.toggleHintActive = false
 	if len(indexes) == 0 || pv.model == nil {
 		pv.toggleAction.SetEnabled(false)
 		return
@@ -758,10 +812,10 @@ func (pv *ProxyView) switchToggleAction() {
 		pv.toggleAction.SetImage(loadIcon(res.IconDisable, 16))
 		remainingEnabled := pv.model.data.CountStart() - len(indexes)
 		pv.toggleAction.SetEnabled(remainingEnabled >= 1)
-		// 只剩最后一条启用映射时按钮会置灰，悬停工具栏显示停止配置的替代方案喵~
-		if remainingEnabled <= 0 && pv.toolbar != nil {
-			// 设置“你可以停止配置来禁用所有映射”的悬停提示喵~
-			_ = pv.toolbar.SetToolTipText(cannotDisableAllProxiesHint)
+		// 只剩最后一条启用映射时按钮会置灰，记录状态供鼠标命中按钮时显示提示喵~
+		if remainingEnabled <= 0 {
+			// 允许鼠标移动处理函数显示悬停提示喵~
+			pv.toggleHintActive = true
 		}
 	} else {
 		pv.toggleAction.SetEnabled(false)
