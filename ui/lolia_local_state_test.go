@@ -101,3 +101,34 @@ func TestLoliaLocalTunnelStatesByProxy(t *testing.T) {
 		t.Fatalf("含普通配置时本机状态 = %#v", states)
 	}
 }
+
+// TestExportableConfsSkipLolia 验证导出配置时会跳过 Lolia 受管配置并保留普通配置喵~
+func TestExportableConfsSkipLolia(t *testing.T) {
+	// 构造一个合法的 Lolia 受管配置作为导出过滤测试对象喵~
+	managedProfile, err := loliaimport.BuildNodeProfile(7, "测试节点", []loliaimport.TunnelSource{
+		// 使用一份标准代理配置喵~
+		{TunnelName: "tcp-one", StandardTOML: loliaLocalStateTestTOML("tcp-one", "tcp", 8080, 6000)},
+	}, "")
+	// 喵~防御：测试夹具构造失败时直接停止喵~
+	if err != nil {
+		// 报告夹具错误喵~
+		t.Fatalf("BuildNodeProfile 返回错误：%v", err)
+	}
+	// 准备受管配置和普通原版配置喵~
+	managedConf := &Conf{Path: PathOfConf("lolia-node-7.conf"), Data: managedProfile}
+	normalConf := &Conf{Path: PathOfConf("normal.conf"), Data: &config.ClientConfig{}}
+	// 过滤 nil、受管配置和普通配置喵~
+	exported := exportableConfs([]*Conf{nil, managedConf, normalConf})
+	// 核对只剩普通配置喵~
+	if len(exported) != 1 || exported[0] != normalConf {
+		// 导出列表错误会把 Lolia 受管配置带入 ZIP喵~
+		t.Fatalf("可导出配置 = %#v，期望仅普通配置", exported)
+	}
+	// 只存在 Lolia 受管配置时导出列表应为空喵~
+	onlyManaged := exportableConfs([]*Conf{managedConf})
+	// 核对没有可导出的普通配置喵~
+	if len(onlyManaged) != 0 {
+		// 全为 Lolia 配置时应提示没有可导出的普通配置喵~
+		t.Fatalf("全为 Lolia 配置时的可导出列表 = %#v，期望空", onlyManaged)
+	}
+}
