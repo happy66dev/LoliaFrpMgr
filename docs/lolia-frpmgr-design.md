@@ -29,6 +29,7 @@ LoliaFrpMgr 以 `koho/frpmgr`（commit `c6387cb3a3bb1d095f626eec8734e8ebe3bb475e
 
 - 手工账号令牌输入框使用密码掩码；令牌只用于 `Authorization: Bearer`，不会写入日志或错误消息。
 - OAuth2 设备授权允许用户填写自己注册的 `client_id` 和 scope。设备码、轮询间隔、过期时间、`authorization_pending`、`slow_down`、`access_denied`、`expired_token`、`invalid_grant` 均由客户端处理。默认 scope 为 `user:read tunnel:read tunnel:write node:read`。
+- 设备授权提示展示完整验证地址和用户代码，并提供“复制授权链接”“复制用户代码”按钮，方便浏览器未自动打开时手动粘贴。
 - OAuth2 访问令牌到期前两分钟，界面使用保存的刷新令牌异步续期；刷新失败时提示重新授权，不把旧令牌误报为已刷新。
 - 不硬编码 LoliaFrpClient 的 OAuth `client_id`，因为参考仓库的 LICENSE 版权行是占位符，且复用其他应用的 OAuth 身份不应被默认假定为已获授权。
 - 签到入口只在令牌来源为旧版用户 JWT 时启用；若当前为 OAuth2 会话，界面显示“OAuth2 不支持签到，请使用旧版用户 JWT”，不会发送请求。若用户提供旧版用户 JWT，则调用 `POST /user/checkin`；冷却期的 400 消息作为业务提示展示，不当作网络故障。
@@ -74,4 +75,4 @@ LoliaFrpMgr 以 `koho/frpmgr`（commit `c6387cb3a3bb1d095f626eec8734e8ebe3bb475e
 - `pkg/loliaimport`：标准 TOML 转换、同节点多隧道合并、连接参数不一致拒绝、代理重名拒绝、名称与注释元数据、重复同步、缺少 server/proxy、非法配置、原版 frp 严格模式加载与校验。
 - 界面：节点筛选、状态格式化、端口边界、OAuth2 续期条件、DPAPI 会话往返，以及受管配置经过 `Conf.Save` 后的纯标准 TOML 与原版 frp 严格校验。
 - 回归：现有 `pkg/config`、`pkg/util` 等测试，`go test -tags noweb ./...`，以及普通 frp 配置的解析/保存回归用例。
-- 冒烟：构建带 Windows 资源的 GUI 可执行文件并启动到主窗口；无真实账号时验证未登录界面、可访问的 Lolia 标签页、令牌类型默认值、OAuth2 参数对话框、空令牌校验和原有四个页面。
+- 冒烟：构建带 Windows 资源的 GUI 可执行文件并启动到主窗口；无真实账号时验证未登录界面、可访问的 Lolia 标签页、令牌类型默认值、OAuth2 参数对话框、设备授权提示、复制授权链接与用户代码、空令牌校验和原有四个页面。
