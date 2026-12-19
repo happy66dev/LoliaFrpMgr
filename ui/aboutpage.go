@@ -137,7 +137,7 @@ func (ap *AboutPage) checkUpdate(showErr bool) {
 				}
 				return
 			}
-			if ap.viewModel.TagName != "" && ap.viewModel.TagName[1:] != version.FullNumber() {
+			if ap.viewModel.TagName != "" && ap.viewModel.TagName != version.FullNumber() {
 				ap.viewModel.NewVersion = true
 			} else {
 				ap.viewModel.NewVersion = false
