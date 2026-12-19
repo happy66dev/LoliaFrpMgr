@@ -17,7 +17,8 @@ import (
 	"github.com/koho/frpmgr/pkg/util"
 )
 
-const AppName = "FRP Manager"
+// AppName 是本项目窗口与对话框使用的产品名喵~
+const AppName = "LoliaFrpMgr"
 
 var AppLocalName = i18n.Sprintf(AppName)
 
@@ -34,6 +35,7 @@ type FRPManager struct {
 
 	tabs      *walk.TabWidget
 	confPage  *ConfPage
+	loliaPage *LoliaPage
 	logPage   *LogPage
 	prefPage  *PrefPage
 	aboutPage *AboutPage
@@ -50,6 +52,7 @@ func (fm *FRPManager) idealSize(empty bool) walk.Size {
 	confPageHeight := fm.confPage.SizeHint().Height
 	maxPageHeight := max(
 		confPageHeight,
+		fm.loliaPage.SizeHint().Height,
 		fm.logPage.SizeHint().Height,
 		fm.prefPage.SizeHint().Height,
 		fm.aboutPage.SizeHint().Height,
@@ -88,6 +91,8 @@ func RunUI() error {
 	}
 	fm.prefPage = NewPrefPage()
 	fm.aboutPage = NewAboutPage()
+	// 创建与现有页面同层级的 Lolia 原生标签页喵~
+	fm.loliaPage = NewLoliaPage(fm.confPage)
 	mw := MainWindow{
 		Icon:       loadLogoIcon(32),
 		AssignTo:   &fm.MainWindow,
@@ -101,6 +106,8 @@ func RunUI() error {
 				AssignTo: &fm.tabs,
 				Pages: []TabPage{
 					fm.confPage.Page(),
+					// Lolia 页面位于普通配置页之后，保留原有页面顺序和功能喵~
+					fm.loliaPage.Page(),
 					fm.logPage.Page(),
 					fm.prefPage.Page(),
 					fm.aboutPage.Page(),
@@ -114,6 +121,8 @@ func RunUI() error {
 	}
 	// Initialize child pages
 	fm.confPage.OnCreate()
+	// 初始化 Lolia 页面事件并恢复本地加密登录态喵~
+	fm.loliaPage.OnCreate()
 	fm.logPage.OnCreate()
 	fm.prefPage.OnCreate()
 	fm.aboutPage.OnCreate()
@@ -148,6 +157,8 @@ func RunUI() error {
 	}
 	fm.Show()
 	fm.Run()
+	// 关闭 Lolia 页面并取消未完成请求喵~
+	fm.loliaPage.Close()
 	fm.confPage.Close()
 	fm.logPage.Close()
 	return nil

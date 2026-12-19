@@ -12,6 +12,7 @@ import (
 	"github.com/koho/frpmgr/i18n"
 	"github.com/koho/frpmgr/pkg/config"
 	"github.com/koho/frpmgr/pkg/consts"
+	"github.com/koho/frpmgr/pkg/loliaimport"
 	"github.com/koho/frpmgr/pkg/util"
 	"github.com/koho/frpmgr/services"
 )
@@ -89,6 +90,12 @@ func (conf *Conf) Save() error {
 		return err
 	}
 	conf.Data.Store.Path = filepath.ToSlash(storePath)
+	// 喵~防御：Lolia 受管配置写出纯标准 frpc TOML，避免原版 frpc 严格模式拒绝 frpmgr 私有字段喵~
+	if loliaimport.IsManagedLoliaProfile(conf.Data) {
+		// 使用纯标准写出器保留原版 frpc 兼容性喵~
+		return loliaimport.WriteStandardTOML(conf.Data, conf.Path)
+	}
+	// 普通 frp 配置继续使用 frpmgr 原有保存逻辑，保持完全兼容喵~
 	return conf.Data.Save(conf.Path)
 }
 
@@ -126,6 +133,8 @@ func loadAllConfs() ([]*Conf, error) {
 	for _, f := range files {
 		if conf, err := config.UnmarshalClientConf(f); err == nil {
 			c := NewConf(f, conf)
+			// 喵~防御：Lolia 纯标准配置用注释头恢复展示名与来源元数据喵~
+			loliaimport.ApplyManagedMetadata(conf, f)
 			if c.Name() == "" {
 				conf.ClientCommon.Name = util.FileNameWithoutExt(f)
 			}
