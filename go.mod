@@ -3,7 +3,7 @@ module github.com/koho/frpmgr
 go 1.26.0
 
 require (
-	github.com/Microsoft/go-winio v0.6.2
+	github.com/Microsoft/go-winio v0.6.4
 	github.com/fatedier/frp v0.72.1
 	github.com/fatedier/golib v0.8.2
 	github.com/fsnotify/fsnotify v1.10.1
